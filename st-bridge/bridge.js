@@ -9135,6 +9135,8 @@ function postBattleRewards(m,r){try{const view={version:'settle-v3',saved:true,
  m.frame?.contentWindow?.postMessage({type:'PKM_BATTLE_REWARDS',hostTag:m.tag,payload:view},'*');}catch(e){LOG('结算回传失败',e);}}
 const OUTCOME_ZH = { victory: '胜利', defeat: '败北', captured: '收服成功', escaped:'逃跑成功', draw: '平局/中止' };
 const ESCAPE_REASON_ZH = { wildFled: '野生宝可梦逃走', forceSwitch: '野生宝可梦被赶走', blownAway: '被赶出战斗' };
+const WILD_DRAG_RESUME = new Set(['blownAway', 'forceSwitch']);
+function wildDragResumable(outcome, reason) { return outcome === 'escaped' && WILD_DRAG_RESUME.has(String(reason || '')); }
 function monFromCapture(cap, enemy, cfgEnemy, pkm) {
   const spec = cap.spec || {},sid=speciesId(spec.species || cap.species),gender=PKMGender.normalize(spec.gender);
   if(PKMGender.rate(sid)!==null&&!PKMGender.allowed(sid,gender))throw new Error('收服结果的性别与物种不符，本场未结算；请重新对战。');
@@ -9170,8 +9172,8 @@ function verdictText(outcome, fmt, pTeam, eTeam, escapeReason = null) {
   if (outcome === 'escaped') {
     const wildName = zhSpecies(eTeam[0]?.baseSpecies || eTeam[0]?.species) || '宝可梦';
     if (escapeReason === 'wildFled') return `野生的${wildName}使用瞬间移动逃走了，对战结束，不计胜负`;
-    if (escapeReason === 'forceSwitch') return `野生的${wildName}被招式赶走了，对战结束，不计胜负`;
-    if (escapeReason === 'blownAway') return `我方宝可梦被野生的${wildName}赶走了，对战结束，不计胜负`;
+    if (escapeReason === 'forceSwitch') return `野生的${wildName}被吼叫/吹飞赶开了，对战结束，不计胜负；它没有逃远，仍在附近，可以回去再战`;
+    if (escapeReason === 'blownAway') return `我方宝可梦被野生的${wildName}用吼叫/吹飞赶出了战斗，对战结束，不计胜负；${wildName}仍在附近，可以回去再战`;
     return '使用宝可梦玩偶成功逃离野生战斗';
   }
   return '对战中止，不计胜负';
@@ -9630,7 +9632,8 @@ async function applyResult(m, payload) {
     }
     const bs = pkm.integration.battles; bs[battleHash(m.key)] = { outcome, summary, at: Date.now() };
     const ks = Object.keys(bs); if (ks.length > 80) ks.sort((a, b) => (bs[a].at || 0) - (bs[b].at || 0)).slice(0, ks.length - 80).forEach(k => delete bs[k]);
-    if (m.spec.wildKey) pkm.wild.used[m.spec.wildKey] = outcome;
+    // wild-drag-resume-v1：被吼叫/吹飞强制结束的野外战斗不算“遇过了”，这只宝可梦留在附近列表里，可以回去再战（附近列表不刷新）。
+    if (m.spec.wildKey && !wildDragResumable(outcome, payload.escapeReason)) pkm.wild.used[m.spec.wildKey] = outcome;
     const uk = Object.keys(pkm.wild.used); if (uk.length > 5000) uk.slice(0, uk.length - 5000).forEach(k => delete pkm.wild.used[k]);
     return { summary };
   });

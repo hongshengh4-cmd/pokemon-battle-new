@@ -61,9 +61,19 @@
         if(facade.encounterType==='wild'&&pokemon.side.n===1&&move.id==='teleport'){
           facade._escape('wildFled',`${facade._native(pokemon)?.name || pokemon.name} 用瞬间移动逃走了！`);return false;
         }
-        if(facade.encounterType==='wild'&&['roar','whirlwind'].includes(move.id)&&target&&pokemon.level>=target.level){
-          if(target.volatiles['substitute']||target.volatiles['protect']||target.volatiles['ingrain']||target.volatiles['dynamax']||target.hasAbility('suctioncups'))return;
-          facade._escape(target.side.n===1?'forceSwitch':'blownAway',`${facade._native(target)?.name || target.name} 被 ${move.name} 赶离了战斗！`);return false;
+        // wild-drag-v2：野外单打的吼叫/吹飞（52poke）——命中后结束战斗；使用者等级低于目标则失败。
+        // 不在“使用招式”这一步提前拦截，而是改到“命中”时结算：这样隔音、黄金之躯、乘风、魔法反射、
+        // 戏法防守、飞翔/挖洞等蓄力中、恶作剧之心对恶属性等免疫全部先由 PS 原生判定；
+        // 吸盘、看门犬、扎根、极巨化走 PS 自己的 DragOut 事件（破格类特性照常无视吸盘/看门犬）；
+        // 替身、守住按原作不能挡住这两招。双打野外：我方使用失败，野生使用按训练家对战处理（换人）。
+        if(facade.encounterType==='wild'&&['roar','whirlwind'].includes(move.id)&&target&&!move.wildDrag){
+          if(facade.double){if(pokemon.side.n===0){this.add('-fail',pokemon);this.attrLastMove('[still]');return false;}return;}
+          move.wildDrag=true;move.forceSwitch=false;
+          move.onHit=function(t,s,m){
+            if(s.level<t.level)return false; // PS 自己会写“招式失败了”
+            if(!this.runEvent('DragOut',t,s,m))return false;
+            facade._escape(t.side.n===1?'forceSwitch':'blownAway',`${facade._native(t)?.name || t.name} 被 ${m.name} 赶离了战斗！`);
+          };
         }
       };
       const b=this._ps=new PS.Battle({format,seed:seedOf(opts.seed),strictChoices:false,send:()=>{}});

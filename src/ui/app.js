@@ -284,8 +284,8 @@ import {AI_TEST_UI_BUILD,legacyDifficultyForTest,profileForTestUI} from './ai-te
   }
   function escapeDetail() {
     const r = battle?.escapeReason, wild = battle?.cur?.(1), nm = wild ? displayPokemonName(wild) : '野生宝可梦';
-    return r === 'wildFled' ? `${nm} 用瞬间移动逃走了，战斗结束。` : r === 'forceSwitch' ? `${nm} 被赶走了，战斗结束。`
-      : r === 'blownAway' ? `我方宝可梦被 ${nm} 赶走了，战斗结束。` : '已成功逃离野生战斗。';
+    return r === 'wildFled' ? `${nm} 用瞬间移动逃走了，战斗结束。` : r === 'forceSwitch' ? `${nm} 被赶开了，战斗结束。它还在附近，可以回去再战。`
+      : r === 'blownAway' ? `我方宝可梦被 ${nm} 赶出了战斗，战斗结束。${nm} 还在附近，可以回去再战。` : '已成功逃离野生战斗。';
   }
   let doubleActionSlot = 0, doubleActions = [null, null], pendingDoubleTarget = null;
   let menuView = 'home', commandMessage = '', encounterId = '', collectionLimit = 48, announcedBattle = null;
