@@ -77,10 +77,33 @@ export function coherentSet(visible,species,level,db,rng,{wild=false,usageRow=nu
  const stats=statsFor(sp,level,nature,evs);
  return{role,nature,evs,ivs:{hp:31,atk:31,def:31,spa:31,spd:31,spe:31},stats,item,moves:chosen.map(mid=>({id:mid,ppLeft:Math.max(0,(db.moves[mid]?.pp||20)-(revealed.find(m=>id(m.id)===mid)?.used||0))}))};
 }
-// 宝可梦大师: the hypothesis IS the player's real team (configuration + current state).
+// 宝可梦大师 (master-oracle-v3): by default every world is the player's real team, training included.
+// masterSpread is only used by the optional setMasterTraining('prior') mode, where nature/EVs come from a
+// competitive-spread prior sampled per world (IVs 31).
+export function masterSpread(sp,moveIds,db,rng){
+ const bs=sp?.baseStats||{},ms=moveIds.map(m=>db.moves[id(m)]).filter(Boolean);
+ let phys=0,spec=0;for(const m of ms){if(m.category==='Physical')phys+=m.basePower||60;else if(m.category==='Special')spec+=m.basePower||60;}
+ const physical=phys>spec||phys===spec&&(bs.atk||0)>=(bs.spa||0),off=physical?'atk':'spa';
+ const heal=ms.some(m=>m.heal||['rest','wish','roost','recover'].includes(m.id)),statusy=ms.filter(m=>m.category==='Status').length>=2;
+ const bulky=(bs.hp||0)+((bs.def||0)+(bs.spd||0))/2>=190&&(heal||statusy)&&rng()<.6;
+ if(bulky){const d=(bs.def||0)>=(bs.spd||0)?'def':'spd',r=rng();return{nature:d==='def'?(physical?'impish':'bold'):(physical?'careful':'calm'),evs:{hp:252,[d]:r<.7?252:128,[r<.7?(d==='def'?'spd':'def'):off]:4}};}
+ const slow=(bs.spe||0)<55&&rng()<.5;
+ if(slow)return{nature:physical?'adamant':'modest',evs:{hp:252,[off]:252}};
+ const r=rng(),spe=r<.8?252:r<.92?128:0,n=rng();
+ return{nature:n<.5?(physical?'jolly':'timid'):n<.9?(physical?'adamant':'modest'):'serious',evs:{[off]:252,spe,hp:252-spe+4>252?252:Math.max(4,252-spe)}};
+}
 function oracleWorld(view,db,rng){
  const world=sampleWorld(view,db,rng,{setsFilledLater:true,unseen:()=>''});
- world.teams[1]=view.oracle.team.map(p=>({...p,species:id(p.species||p.speciesId),types:[...p.types],stats:{...p.stats},stages:{...p.stages},volatile:{...p.volatile},nature:p.nature||'serious',weight:db.dex[id(p.species||p.speciesId)]?.weightkg||10,moves:p.moves.map(m=>({...m}))}));
+ world.teams[1]=view.oracle.team.map((p,i)=>{
+  const species=id(p.species||p.speciesId),sp=db.dex[species],level=p.level||50;
+  // Full read (default): the real team as it is.
+  if(p.stats)return{...p,species,types:[...p.types],stats:{...p.stats},stages:{...p.stages},volatile:{...p.volatile},nature:p.nature||'serious',weight:sp?.weightkg||10,moves:p.moves.map(m=>({...m}))};
+  const {nature,evs}=masterSpread(sp,(p.moves||[]).map(m=>m.id),db,rng),stats=statsFor(sp,level,nature,evs);
+  const pct=Number.isFinite(Number(p.hpPercent))?Number(p.hpPercent):Number(view.opponent?.[i]?.hpPercent??100),fraction=clamp(pct/100,0,1);
+  const scale=p.dynamaxed?2:1,maxHp=stats.hp*scale;
+  return{...p,species,types:[...p.types],stats,nature,evs,ivs:{hp:31,atk:31,def:31,spa:31,spd:31,spe:31},maxHp,hp:fraction>0?Math.max(1,Math.round(maxHp*fraction)):0,normalMaxHp:p.dynamaxed?stats.hp:undefined,
+   stages:{...p.stages},volatile:{...p.volatile},weight:sp?.weightkg||10,moves:p.moves.map(m=>({...m}))};
+ });
  world.mechanicUsed[1]={...(view.oracle.mechanicUsed||{})};world.oracle=true;return world;
 }
 export function sampleBeliefWorld(view,db,rng){

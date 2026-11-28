@@ -693,7 +693,7 @@ import {aggregatePolicies,samplePolicy} from './foulplay-policy.mjs?v=20261118-f
 import {REPLACEMENT_BUILD} from './replacement-policy.mjs?v=public-reserves-v71&expert=human-prior-v2';
 import {report as circuitReport,advise,blendPolicies} from './circuit/council.mjs?v=crown-72&expert=human-prior-v2';
 import {isCrown,crownPolicy,CROWN_BUILD} from './circuit/crown.mjs?v=crown-72';
-import {blendRoot,ownPrior,EXPERT_LAMBDA,EXPERT_BUILD,setFoeAdaptation,foePredict} from './expert/human-prior.mjs?v=human-prior-v2';
+import {blendRoot,ownPrior,EXPERT_LAMBDA,EXPERT_BUILD,setFoeAdaptation,foePredict,masterMode} from './expert/human-prior.mjs?v=human-prior-v2';
 if(CROWN_BUILD!=='crown-review-72')throw Error('高档指挥版本不匹配');
 let readyPromise,environment;
 export async function boot(){
@@ -715,10 +715,10 @@ export function decide(view,env,{seed=hash(JSON.stringify(view)),iterations=0,ex
  // Never trust a caller-provided search budget. Only registered scene tiers.
  // 宝可梦大师 = the champion search over the player's real configuration (view.oracle); same budget as champion.
  const rawTier=TIERS[view.profile?.tier]?view.profile.tier:'regular',master=rawTier==='master'||view.profile?.master===true&&rawTier==='champion',tier=master?'champion':rawTier;
- view={...view,profile:{...view.profile,tier,master,label:master?'宝可梦大师':TIERS[tier].label,settings:{...TIERS[tier],label:master?'宝可梦大师':TIERS[tier].label,omniscient:master}}};if(!master)delete view.oracle;
+ view={...view,profile:{...view.profile,tier,master,masterMode:master?masterMode():undefined,label:master?'宝可梦大师':TIERS[tier].label,settings:{...TIERS[tier],label:master?'宝可梦大师':TIERS[tier].label,omniscient:master}}};if(!master)delete view.oracle;
  const {db}=env,rng=seeded(seed),settings=view.profile.settings,started=performance.now(),deadline=started+settings.milliseconds;
  // In-battle read of this player's public habits (elite/champion use it to scale their exploitation).
- let foeRead=null;try{foeRead=['elite','champion','ace','leader'].includes(tier)?setFoeAdaptation(view.memory):setFoeAdaptation(null);}catch(e){setFoeAdaptation(null);}
+ let foeRead=null;try{foeRead=['elite','champion','ace','leader'].includes(tier)?setFoeAdaptation(view.memory,{master}):setFoeAdaptation(null);}catch(e){setFoeAdaptation(null);}
  let circuit=null,circuitError='';try{if(expert!=='native')circuit=circuitReport(view,{...db,supportedMoves:null},seed,started+Math.min(125,settings.milliseconds*.16));}catch(e){circuitError=String(e.message||e);}
  let reasons=compatibilityReasons(view,db,env.catalog);if(!env.native)reasons.push('WASM不可用：'+(env.wasmError||'not loaded'));
  if(view.legal.some(xs=>xs.some(a=>a.struggle)))reasons.push('挣扎行动兼容');
@@ -776,13 +776,18 @@ export function decide(view,env,{seed=hash(JSON.stringify(view)),iterations=0,ex
  if(!canonicalInfo&&!view.firstFaintLoses){try{const lam=EXPERT_LAMBDA[tier]||0,r=blendRoot(policy,actionMap,view,db,lam);if(r.used){policy=r.policy;expertInfo={build:EXPERT_BUILD,lambda:lam,top:r.top};}}catch(e){reasons.push('高分先验跳过：'+String(e.message||e));}}
  if(!canonicalInfo){const guarded=tacticalPolicy(policy,actionMap,view,db);policy=guarded.policy;tacticalNotes=guarded.notes;}
  else tacticalNotes=['双方同时决策；跨隐藏假设共享己方根策略','特殊机制与行动顺序由固定版Showdown执行',...canonicalInfo.notes];
- if(foeRead)tacticalNotes.push(`对手习惯读取：${foeRead.n} 回合，换人倾向 ${foeRead.beta>0?'+':''}${foeRead.beta}，出招集中度 ${foeRead.a}，重复出招 ${foeRead.rho>0?'+':''}${foeRead.rho}；读招力度 ×${foeRead.alphaScale}`);
+ if(foeRead?.discipline)tacticalNotes.push(`大师读心：最近 ${foeRead.discipline.n} 次公开选择，预测增益 ${foeRead.discipline.recentGain??'—'}，反读倾向 κ=${foeRead.kappa??0}，读招力度 ×${foeRead.discipline.factor}`);
+ if(foeRead?.n)tacticalNotes.push(`对手习惯读取：${foeRead.n} 回合，换人倾向 ${foeRead.beta>0?'+':''}${foeRead.beta}，出招集中度 ${foeRead.a}，重复出招 ${foeRead.rho>0?'+':''}${foeRead.rho}；读招力度 ×${foeRead.alphaScale}`);
  let nextRead=null;try{if(['elite','champion','ace','leader'].includes(tier))nextRead=foePredict(view,db);}catch(e){}
+ // master-levelk-v1: attach the level-2 (counter-read) logit to each candidate of the public read.
+ if(nextRead&&canonicalInfo?.levelTwo){const L=canonicalInfo.levelTwo,vals=Object.values(L),lo=vals.length?Math.min(...vals):0;nextRead={...nextRead,cands:nextRead.cands.map(c=>({...c,b:Number.isFinite(L[c.k])?L[c.k]:lo}))};}
  if(expertInfo)tacticalNotes.push(`高分对局先验 λ=${expertInfo.lambda}`);else if(canonicalInfo?.humanModel)tacticalNotes.push(`高分对局应对模型：读招 α=${canonicalInfo.humanModel.alpha}`);
  const routed=expert==='native'&&!canonicalInfo?{policy,why:'独立原生专家：按 Foul Play 跨假设访问占比合成'}:advise(policy,actionMap,view,circuit,db);policy=routed.policy;if(routed.why)tacticalNotes.push(routed.why);if(circuitError)reasons.push('伤害复核跳过：'+circuitError);
  const reviewed=isCrown(tier)?crownPolicy(view,db,policy,actionMap,rootStudy,circuit):null;if(reviewed)policy=reviewed.policy;
  const key=samplePolicy(policy,reviewed?{window:0,mistake:0}:canonicalInfo?{window:0,mistake:settings.mistake}:settings,rng),actions=actionMap.get(key);if(!actions)throw Error('no legal AI decision');
- return{replacementBuild:REPLACEMENT_BUILD,commandVersion:'kanto-crown-v72',build:AI_BUILD,mode,actions,root:policy.map(p=>({key:p.key,weight:p.weight})),info:{mode,expert,humanPrior:expertInfo,foeRead,foePredict:nextRead,...(reviewed?{crown:{...reviewed.info,selected:key}}:{}),circuit:circuit?{worlds:circuit.n,calcCalls:circuit.calls,sources:circuit.source,verdict:routed.why}:null,tacticsBuild:TACTICS_BUILD,tacticalNotes,tier,master:master?{oracle:!!view.oracle,team:view.oracle?.team?.length||0}:null,label:settings.label,worlds:canonicalInfo?.worlds||worlds,nativeWorlds:worlds,visits:totalVisits,nodes,elapsed:Math.round(performance.now()-started),canonical:canonicalInfo?{commit:env.canonicalCommit,...canonicalInfo}:null,reasons:[...new Set(reasons)].slice(0,12),policy:policy.slice(0,12).map(p=>({key:p.key,weight:Math.round(p.weight*10000)/10000}))}};
+ const out={replacementBuild:REPLACEMENT_BUILD,commandVersion:'kanto-crown-v72',build:AI_BUILD,mode,actions,root:policy.map(p=>({key:p.key,weight:p.weight})),info:{mode,expert,humanPrior:expertInfo,foeRead,foePredict:nextRead,...(reviewed?{crown:{...reviewed.info,selected:key}}:{}),circuit:circuit?{worlds:circuit.n,calcCalls:circuit.calls,sources:circuit.source,verdict:routed.why}:null,tacticsBuild:TACTICS_BUILD,tacticalNotes,tier,master:master?{oracle:!!view.oracle,team:view.oracle?.team?.length||0}:null,label:settings.label,worlds:canonicalInfo?.worlds||worlds,nativeWorlds:worlds,visits:totalVisits,nodes,elapsed:Math.round(performance.now()-started),canonical:canonicalInfo?{commit:env.canonicalCommit,...canonicalInfo}:null,reasons:[...new Set(reasons)].slice(0,12),policy:policy.slice(0,12).map(p=>({key:p.key,weight:Math.round(p.weight*10000)/10000}))}}
+ if(globalThis.__PKM_EXPOSE_STUDY&&rootStudy)Object.defineProperty(out,'_study',{value:rootStudy,enumerable:false});
+ return out;
 }
 if(typeof self!=='undefined'&&typeof self.postMessage==='function'&&typeof document==='undefined'){
  self.onmessage=async event=>{

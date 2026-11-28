@@ -118,9 +118,15 @@ function fieldView(field){
  return out;
 }
 // ---------- 宝可梦大师 (master tier): full read of the player's configuration ----------
-// The master searches exactly like the champion, but every hypothesis world is the player's REAL team.
-// Only configuration and current state cross: never the pending command, never the battle RNG.
-export const MASTER_BUILD='master-oracle-v1';
+// The master searches like the champion, but every hypothesis world is the player's REAL team (configuration,
+// training and current state). Never the pending command, never the battle RNG.
+// master-oracle-v3 = full read (as v1) + master-levelk-v1 (counter-read model, see canonical-search).
+// setMasterTraining('prior') is an opt-in mode that hides nature/EVs/IVs/stats (re-sampled per world).
+export const MASTER_BUILD='master-oracle-v3';
+let MASTER_TRAINING='read';
+export function setMasterTraining(mode){MASTER_TRAINING=mode==='prior'?'prior':'read';return MASTER_TRAINING;}
+const TRAINING_FIELDS=['stats','ivs','evs','nature','hp','maxHp','normalMaxHp','happiness'];
+function configOnly(p){const o=own(p);for(const k of TRAINING_FIELDS)delete o[k];o.hpPercent=p.hp>0?Math.ceil(p.hp/p.maxHp*100):0;return o;}
 export const isMasterProfile=p=>p?.tier==='master'||!!p?.settings?.omniscient||p?.master===true;
 function masterProfile(profile){return{...profile,tier:'champion',master:true,label:'宝可梦大师',settings:{...profile.settings,omniscient:true}};}
 function fullSnapshot(p){
@@ -130,7 +136,7 @@ function withMaster(view,b){
  if(!isMasterProfile(view.profile))return view;
  view.profile=masterProfile(view.profile);
  view.opponent=b.teams[0].map(fullSnapshot);
- view.oracle={build:MASTER_BUILD,team:b.teams[0].map(own),mechanicUsed:copy(b.mechanicUsed?.[0]||{})};
+ view.oracle={build:MASTER_BUILD,training:MASTER_TRAINING,team:b.teams[0].map(MASTER_TRAINING==='prior'?configOnly:own),mechanicUsed:copy(b.mechanicUsed?.[0]||{})};
  return view;
 }
 export function observation(b,profile,memory={}){

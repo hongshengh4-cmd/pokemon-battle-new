@@ -52,6 +52,28 @@ export function profileForBattle(cfg,difficulty,enemyKey){
  const owner=cfg?.p2?.entrants?.length===1?cfg.p2.entrants[0]:null;const type=context.type||cfg?.encounter?.type||'trainer';
  return resolveTrainerAI({...context,type,opponent:context.opponent||cfg?.rules?.opponent||owner?.name||(cfg?'对手':enemyKey)||'对手',trainerRank:context.trainerRank??owner?.trainerRank,ai:context.ai||cfg?.ai||owner?.ai,difficulty:cfg?.aiContext?cfg.aiContext.difficulty:context.difficulty??difficulty});
 }
+// story-mega-v1: a trainer whose Pokémon carries a matching Mega Stone and was
+// declared mechanic:"mega" always Mega Evolves on the first turn it attacks.
+// Mega Evolution is free and permanent, and the battle config promised it, but the
+// search can rank the plain move higher on short horizons. Example: Mega Dragonite
+// has lower Atk (124) than Dragonite (134), so physical sets lose a few points of
+// immediate damage while its Spe/Def/SpD gains fall outside the horizon. Wild
+// encounters are untouched. Only one Mega per side, including in doubles.
+export const MEGA_POLICY='story-mega-v1';
+function storyMega(b,slot,legal,action,s){
+ try{
+  if(!action||action.kind!=='move'||action.struggle)return action;
+  const same=t=>(!action.target&&!t)||(action.target&&t&&action.target.side===t.side&&action.target.slot===t.slot);
+  let partnerMega=false;for(const [other,p]of s?.planned||[])if(other!==slot&&p.turn===b.turnCount&&p.action?.mechanic==='mega')partnerMega=true;
+  if(action.mechanic==='mega'&&partnerMega){const plain=legal.find(a=>a.kind==='move'&&a.index===action.index&&!a.mechanic&&same(a.target));return plain?{...plain,...(plain.target?{target:{...plain.target}}:{})}:action;}
+  if(action.mechanic||partnerMega)return action;
+  if(b.encounterType==='wild'||s?.profile?.tier==='wild')return action;
+  const used=b.mechanicUsed?.[1];if(used?.mega)return action;
+  const me=b.cur?.(1,slot);if(!me||me.mechanic!=='mega'||me.isMega||!me.megaForm)return action;
+  const mega=legal.find(a=>a.kind==='move'&&a.index===action.index&&a.mechanic==='mega'&&same(a.target));
+  return mega?{...mega,...(mega.target?{target:{...mega.target}}:{})}:action;
+ }catch(_){return action;}
+}
 export class BrowserBattleAI{
  constructor({workerFactory=()=>new Worker(new URL('./search-worker.mjs?v='+AI_BUILD+'&cmd='+COMMAND_BUILD+'&replacement='+REPLACEMENT_BUILD+'&expert=human-prior-v2',import.meta.url),{type:'module',name:'Pokémon AI'}),timeout=3000,bootTimeout=20000}={}){
   this.aux=[];this.workerFactory=workerFactory;this.timeout=timeout;this.bootTimeout=bootTimeout;this.worker=null;this.pending=new Map();this.serial=0;this.readyPromise=null;this.states=new WeakMap();
@@ -128,7 +150,8 @@ export class BrowserBattleAI{
    if(action&&slot===0&&s.result.info?.foePredict)try{armFoeRead(s.foeMem,s.result.info.foePredict,b._ps);}catch(_){}
   }
   if(!action){action=quickChoice(b,slot,reserved,s?.memory);b.aiInfo={mode:'emergency',tier:s?.profile.tier,label:s?.profile.label,reasons:['同步安全策略：无可用的本回合搜索结果'],build:AI_BUILD};s?.onStatus(b.aiInfo,s.profile)}
-  if(s)s.planned.set(slot,{turn:b.turnCount,from:b.activeSlots[1][slot],action:{kind:action.kind,index:action.index}});
+  action=storyMega(b,slot,legal,action,s);
+  if(s)s.planned.set(slot,{turn:b.turnCount,from:b.activeSlots[1][slot],action:{kind:action.kind,index:action.index,mechanic:action.mechanic||null}});
   return{...action,...(action.target?{target:{...action.target}}:{})};
  }
  replacements(b,request){
@@ -167,5 +190,5 @@ export function showAIStatus(element,info,profile){
  if(!element)return;const mode=info.mode||'ready',labels={ready:'剧情AI · 就绪',thinking:'剧情AI · 后台思考中', 'poke-engine':'Foul Play策略 · poke-engine搜索','hybrid-search':'WASM＋Showdown · 联合前瞻','showdown-search':'Showdown规则 · 多假设前瞻',compatibility:'兼容AI · 近似前瞻',emergency:'安全AI · 临时降级'};
  element.dataset.mode=mode;element.textContent=`${profile.label} · 联赛指挥 v7.2${info.lanes>1?' ×'+info.lanes:''} · ${labels[mode]||mode}`;
  const intent={teaching:'指导赛',restrained:'收敛实力',casual:'非认真对战',serious:'认真对战'}[profile.intent]||'';
- element.title=[info.master?.oracle?`宝可梦大师：已读取你的完整配置（${info.master.team} 只宝可梦的招式、道具、特性、性格／努力值／个体值、太晶属性、未出场队员与当前状态），每个推演世界都是真实队伍；不读取你本回合的指令，也不读取随机数`:'指挥策略：联赛指挥 v7.2（公开信息）',info.lanes?`本回合 ${info.lanes} 条独立搜索；按完整联合行动合票`:'' ,info.crown?`高档指挥：${info.crown.fused?'多路策略合并':info.crown.worlds+' 组规则矩阵'}；${info.crown.guarded||0} 个公开风险项；不读取对手指令`:'',info.humanPrior?`高分对局先验：Showdown 天梯 ≥1800 对局学习的出招模型，λ=${info.humanPrior.lambda}${info.humanPrior.top?`；高手倾向 ${String(info.humanPrior.top.key).replace(/^move:(\d+).*/,(_,i)=>`第${+i+1}个招式`).replace(/^switch:(\d+)/,(_,i)=>`换上${+i+1}号队员`)}（${Math.round(info.humanPrior.top.p*100)}%）`:''}`:info.canonical?.humanModel?`高分对局读招：按天梯≥1800玩家的应对习惯做最优反制，混合度 α=${info.canonical.humanModel.alpha}`:'',info.canonical?.valueBlend?`局势评估：${info.canonical.valueBlend>=1?"采用":`${Math.round(info.canonical.valueBlend*100)}% 融合`}从 1.28 万场天梯≥1800 对局胜负中学习的局势估值`:'',info.foeRead?`对手习惯读取：已观察你 ${info.foeRead.n} 次公开选择（换人倾向 ${info.foeRead.beta>0?'+':''}${info.foeRead.beta}，抢伤害倾向 ${info.foeRead.gamma>0?'+':''}${info.foeRead.gamma}，重复出招 ${info.foeRead.rho>0?'+':''}${info.foeRead.rho}），读招力度 ×${info.foeRead.alphaScale}`:'',info.circuit?`联赛复核：${info.circuit.worlds} 个假设／${info.circuit.calcCalls} 次伤害查询；配装来源 ${Object.keys(info.circuit.sources).join('、')}（F=对战工厂，R=随机单打，D=随机双打，local=自定义兜底）`:'',info.circuit?.verdict||'',`人物档位：${TIERS[profile.storyTier]?.label||profile.label} → 本场：${profile.label}（${intent}）`,`档位来源：${profile.source||'默认'}`,profile.reason?`配置理由：${profile.reason}`:'',profile.characterName?`人物资料：${profile.characterName} / ${profile.characterTier||profile.characterTierStatus||'未指定'} / ${profile.characterTierSource||'—'}`:'',...(profile.tierWarnings||[]),info.worlds?`${info.worlds}组公开信息假设；${info.visits||0}次MCTS访问；${info.nodes||0}次规则推演；${info.elapsed||0}毫秒`:'',...(info.reasons||[]),'开战时的敌方缺省努力值由培养模块生成；回合中不改面板，不读取玩家未公开指令。双打和特殊机制不等同于原版Foul Play。'].filter(Boolean).join('\n');
+ element.title=[info.master?.oracle?`宝可梦大师：已读取你的完整配置（${info.master.team} 只宝可梦的招式、道具、特性、性格／努力值／个体值、太晶属性、未出场队员与当前状态），每个推演世界都是真实队伍；会识别你是否在反读它，并多想一层；不读取你本回合的指令，也不读取随机数`:'指挥策略：联赛指挥 v7.2（公开信息）',info.lanes?`本回合 ${info.lanes} 条独立搜索；按完整联合行动合票`:'' ,info.crown?`高档指挥：${info.crown.fused?'多路策略合并':info.crown.worlds+' 组规则矩阵'}；${info.crown.guarded||0} 个公开风险项；不读取对手指令`:'',info.humanPrior?`高分对局先验：Showdown 天梯 ≥1800 对局学习的出招模型，λ=${info.humanPrior.lambda}${info.humanPrior.top?`；高手倾向 ${String(info.humanPrior.top.key).replace(/^move:(\d+).*/,(_,i)=>`第${+i+1}个招式`).replace(/^switch:(\d+)/,(_,i)=>`换上${+i+1}号队员`)}（${Math.round(info.humanPrior.top.p*100)}%）`:''}`:info.canonical?.humanModel?`高分对局读招：按天梯≥1800玩家的应对习惯做最优反制，混合度 α=${info.canonical.humanModel.alpha}`:'',info.canonical?.valueBlend?`局势评估：${info.canonical.valueBlend>=1?"采用":`${Math.round(info.canonical.valueBlend*100)}% 融合`}从 1.28 万场天梯≥1800 对局胜负中学习的局势估值`:'',info.foeRead?.discipline?`大师读心：反读倾向 κ=${info.foeRead.kappa??0}（越高越说明你在针对它的预判出招，它会再多想一层），最近预测校准 ×${info.foeRead.discipline.factor}`:'',info.foeRead?.n?`对手习惯读取：已观察你 ${info.foeRead.n} 次公开选择（换人倾向 ${info.foeRead.beta>0?'+':''}${info.foeRead.beta}，抢伤害倾向 ${info.foeRead.gamma>0?'+':''}${info.foeRead.gamma}，重复出招 ${info.foeRead.rho>0?'+':''}${info.foeRead.rho}），读招力度 ×${info.foeRead.alphaScale}`:'',info.circuit?`联赛复核：${info.circuit.worlds} 个假设／${info.circuit.calcCalls} 次伤害查询；配装来源 ${Object.keys(info.circuit.sources).join('、')}（F=对战工厂，R=随机单打，D=随机双打，local=自定义兜底）`:'',info.circuit?.verdict||'',`人物档位：${TIERS[profile.storyTier]?.label||profile.label} → 本场：${profile.label}（${intent}）`,`档位来源：${profile.source||'默认'}`,profile.reason?`配置理由：${profile.reason}`:'',profile.characterName?`人物资料：${profile.characterName} / ${profile.characterTier||profile.characterTierStatus||'未指定'} / ${profile.characterTierSource||'—'}`:'',...(profile.tierWarnings||[]),info.worlds?`${info.worlds}组公开信息假设；${info.visits||0}次MCTS访问；${info.nodes||0}次规则推演；${info.elapsed||0}毫秒`:'',...(info.reasons||[]),'开战时的敌方缺省努力值由培养模块生成；回合中不改面板，不读取玩家未公开指令。双打和特殊机制不等同于原版Foul Play。'].filter(Boolean).join('\n');
 }

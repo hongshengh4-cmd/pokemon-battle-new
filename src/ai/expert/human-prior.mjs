@@ -15,9 +15,10 @@ if (EXPERT_WEIGHTS.features.length !== NF || EXPERT_WEIGHTS.features.some((f, i)
 const H = EXPERT_WEIGHTS.H;
 // A/B switch (headless arena only). Production keeps it on.
 let ENABLED = true;
-const CFG = {adapt: true, crownRead: false, alphaMul: 1}; // crownRead: A/B showed no gain over adapt alone; kept as an opt-in switch
+const CFG = {adapt: true, crownRead: false, alphaMul: 1, masterMode: 'v3'}; // masterMode: A/B switch for the headless arena only (v1 = old master) // crownRead: A/B showed no gain over adapt alone; kept as an opt-in switch
 export function setExpertEnabled(on) { ENABLED = !!on; }
-export function setExpertConfig(c = {}) { if ('enabled' in c) ENABLED = !!c.enabled; for (const k of Object.keys(CFG)) if (k in c) CFG[k] = typeof CFG[k] === 'number' ? Number(c[k]) : !!c[k]; }
+export function setExpertConfig(c = {}) { if ('enabled' in c) ENABLED = !!c.enabled; for (const k of Object.keys(CFG)) if (k in c) CFG[k] = typeof CFG[k] === 'number' ? Number(c[k]) : typeof CFG[k] === 'string' ? String(c[k]) : !!c[k]; }
+export const masterMode = () => CFG.masterMode;
 export const expertEnabled = () => ENABLED;
 export const expertConfig = () => ({enabled: ENABLED, ...CFG});
 function mlp(M, x) {
@@ -31,7 +32,14 @@ const KEYS = ['atk', 'def', 'spa', 'spd', 'spe'];
 const boostsOf = s => Object.fromEntries(KEYS.map(k => [k, s?.[k] || 0]));
 // Tier strengths. Wild Pokémon act on instinct, so they get no expert prior.
 export const EXPERT_LAMBDA = Object.freeze({wild: 0, novice: .18, regular: .32, veteran: .38, leader: .30, ace: .26, elite: .24, champion: .22});
-export const EXPLOIT_ALPHA = Object.freeze({leader: .22, ace: .28, elite: .32, champion: .34});
+export const EXPLOIT_ALPHA = Object.freeze({leader: .22, ace: .28, elite: .32, champion: .34, master: .24});
+// 宝可梦大师 reads (master-levelk-v1). The master keeps the champion's read weight, and adds a level-k
+// opponent model: each public read stores the player's best reply to what the master was expected to do
+// (candidate field b). kappa, fitted online, says how much this player counter-reads; the master then
+// predicts the counter-read and answers it one level deeper. A recent-calibration factor (readDiscipline)
+// only lowers the read weight when even that model stops predicting the player.
+export const MASTER_READ_BUILD = 'master-levelk-v1';
+let DISCIPLINE = null;
 // ---------- view (AI side = own) ----------
 function ownMon(p) {
   return {species: p.species || p.speciesId, level: p.level, hp: p.maxHp ? p.hp / p.maxHp : 1, status: p.status || '', boosts: boostsOf(p.stages), types: [...(p.types || [])],
@@ -80,22 +88,26 @@ function scoreCands(st, db, legalMoves, bench, forced, foe = false) {
 // with a Gaussian prior centred on "plays like the ladder" (a=1, beta=rho=0). The fitted gain over a
 // uniform guess also scales how hard the AI leans on its read (exploit alpha). No hidden data is used.
 let ADAPT = null;
-const IDENT = {a: 1, gamma: 0, beta: 0, rho: 0};
+// kappa (master-levelk-v1): weight on 'b', the player's best reply to what the AI was expected to do this turn
+// (a level-2 'counter-read'). Only master reads carry b; for everyone else kappa stays 0.
+const IDENT = {a: 1, gamma: 0, beta: 0, rho: 0, kappa: 0};
 function adaptLogits(out, logits, lastMove) {
   if (!ENABLED || !CFG.adapt || !ADAPT) return logits;
   const {a, gamma, beta, rho} = ADAPT;
   return logits.map((l, i) => a * l + gamma * greedOf(out[i]) + (out[i].kind === 'switch' ? beta : 0) + (out[i].kind === 'move' && lastMove && out[i].move === lastMove ? rho : 0));
+  // kappa is applied where the level-2 reply is known (canonical-search, per world).
 }
 const logSumExp = xs => { const m = Math.max(...xs); return m + Math.log(xs.reduce((n, x) => n + Math.exp(x - m), 0)); };
 function readLL(r, t) {
-  const z = r.cands.map(c => t.a * c.l + t.gamma * (c.g || 0) + (c.s ? t.beta : 0) + (c.r ? t.rho : 0)), all = logSumExp(z);
+  const z = r.cands.map(c => t.a * c.l + t.gamma * (c.g || 0) + (c.s ? t.beta : 0) + (c.r ? t.rho : 0) + (t.kappa || 0) * (c.b || 0)), all = logSumExp(z);
   const hit = r.cands.map((c, i) => i).filter(i => r.k === 'switch:?' ? r.cands[i].s : r.k === 'move:?' ? !r.cands[i].s : r.cands[i].k === r.k);
   return hit.length ? logSumExp(hit.map(i => z[i])) - all : null;
 }
-export function fitAdaptation(reads) {
-  const rs = (reads || []).filter(r => r && Array.isArray(r.cands) && r.cands.length >= 2 && readLL(r, IDENT) !== null).slice(-24);
+export function fitAdaptation(reads, {window = 24, levelk = false} = {}) {
+  const rs = (reads || []).filter(r => r && Array.isArray(r.cands) && r.cands.length >= 2 && readLL(r, IDENT) !== null).slice(-window);
   if (rs.length < 2) return null;
-  const SD = {a: .6, gamma: 1.6, beta: .9, rho: .9}, LIM = {a: [.2, 3], gamma: [-2, 6], beta: [-3, 3], rho: [-2, 3]}, K = Object.keys(SD); // prior std around 'plays like the ladder'
+  const lk = levelk && rs.some(r => r.cands.some(c => c.b));
+  const SD = {a: .6, gamma: 1.6, beta: .9, rho: .9, ...(lk ? {kappa: 1.2} : {})}, LIM = {a: [.2, 3], gamma: [-2, 6], beta: [-3, 3], rho: [-2, 3], kappa: [-1, 4]}, K = Object.keys(SD); // prior std around 'plays like the ladder'
   let t = {...IDENT};
   const obj = t => rs.reduce((n, r) => n + readLL(r, t), 0) - K.reduce((n, k) => n + (t[k] - IDENT[k]) ** 2 / SD[k] ** 2, 0) / 2;
   for (let it = 0; it < 120; it++) { // numeric gradient ascent; four parameters, tiny data
@@ -112,11 +124,51 @@ export function fitAdaptation(reads) {
   const alphaScale = 1 + conf * (Math.min(1.8, Math.max(.5, .55 + .7 * gain)) - 1);
   // How much the crown review should trust this reply model instead of its generic plausibility prior.
   const crownWeight = .15 + .5 * conf * Math.min(1, Math.max(0, gain) / .9);
-  return {a: +t.a.toFixed(3), gamma: +t.gamma.toFixed(3), beta: +t.beta.toFixed(3), rho: +t.rho.toFixed(3), n: rs.length, gain: +gain.toFixed(3), gainLadder: +((ll0 - uni) / rs.length).toFixed(3), alphaScale: +alphaScale.toFixed(3), crownWeight: +crownWeight.toFixed(3)};
+  return {a: +t.a.toFixed(3), gamma: +t.gamma.toFixed(3), beta: +t.beta.toFixed(3), rho: +t.rho.toFixed(3), kappa: +(t.kappa || 0).toFixed(3), n: rs.length, gain: +gain.toFixed(3), gainLadder: +((ll0 - uni) / rs.length).toFixed(3), alphaScale: +alphaScale.toFixed(3), crownWeight: +crownWeight.toFixed(3)};
 }
-export function setFoeAdaptation(memory) { ADAPT = ENABLED && CFG.adapt ? fitAdaptation(memory?.foeReads) : null; return ADAPT; }
+export function readDiscipline(reads, t = IDENT) {
+  const rs = (reads || []).filter(r => r && Array.isArray(r.cands) && r.cands.length >= 2 && readLL(r, IDENT) !== null).slice(-8);
+  if (rs.length < 2) return {factor: 1, n: rs.length, recentGain: null, switchPredicted: 0, switchActual: 0}; // no record yet: read lightly
+  let wsum = 0, gain = 0, E = 0, A = 0;
+  rs.forEach((r, i) => {
+    const w = Math.pow(.78, rs.length - 1 - i);
+    const z = r.cands.map(c => t.a * c.l + t.gamma * (c.g || 0) + (c.s ? t.beta : 0) + (c.r ? t.rho : 0) + (t.kappa || 0) * (c.b || 0)), all = logSumExp(z);
+    const pSw = r.cands.reduce((n, c, j) => n + (c.s ? Math.exp(z[j] - all) : 0), 0), switched = String(r.k).startsWith('switch');
+    const hit = r.k === 'switch:?' ? r.cands.filter(c => c.s).length : r.k === 'move:?' ? r.cands.filter(c => !c.s).length : 1;
+    gain += w * (readLL(r, t) - Math.log(hit / r.cands.length)); wsum += w;
+    if (pSw >= .3) { E += w * pSw; A += w * (switched ? 1 : 0); }
+  });
+  const recentGain = gain / wsum, calib = E > .55 ? Math.min(1, A / E) : 1;
+  // Never a blindfold: the master's read weight stays within [0.8, 1.3] of the champion's. Lowered a little only
+  // when even the level-k model misses the player; raised when the player is being read correctly.
+  const factor = Math.max(.8, Math.min(1.3, (.8 + recentGain / .6) * Math.max(.85, calib)));
+  return {factor: +factor.toFixed(3), n: rs.length, recentGain: +recentGain.toFixed(3), switchPredicted: +E.toFixed(2), switchActual: +A.toFixed(2)};
+}
+export function setFoeAdaptation(memory, {master = false} = {}) {
+  const v3 = master && CFG.masterMode === 'v3';
+  ADAPT = ENABLED && CFG.adapt ? fitAdaptation(memory?.foeReads, {window: v3 ? 16 : 24, levelk: v3}) : null;
+  DISCIPLINE = v3 && ENABLED ? readDiscipline(memory?.foeReads, ADAPT || IDENT) : null;
+  if (ADAPT && DISCIPLINE) ADAPT = {...ADAPT, discipline: DISCIPLINE};
+  return ADAPT || (DISCIPLINE ? {discipline: DISCIPLINE} : null);
+}
+export const masterDiscipline = () => DISCIPLINE;
+export const masterKappa = () => (CFG.masterMode === 'v3' && ADAPT?.kappa) || 0;
+// Level-2 reply logits: the player's best reply to the AI policy p, per column, from the AI's value matrix.
+export function levelTwo(p, matrix, temp = .06) {
+  const v = matrix[0].map((_, j) => p.reduce((n, w, i) => n + w * matrix[i][j], 0)), lo = Math.min(...v);
+  return v.map(x => -(x - lo) / temp);
+}
 export function crownReadWeight() { return ENABLED && CFG.crownRead ? (ADAPT ? ADAPT.crownWeight : .15) : 0; }
-export function exploitAlpha(tier) { const a = (EXPLOIT_ALPHA[tier] || 0) * CFG.alphaMul; return a && ADAPT ? Math.min(.7, a * ADAPT.alphaScale) : Math.min(.7, a); }
+export function exploitAlpha(tier) {
+  const a = (EXPLOIT_ALPHA[tier] || 0) * CFG.alphaMul;
+  if (tier === 'master') {
+    const c = (EXPLOIT_ALPHA.champion || 0) * CFG.alphaMul, base = a && ADAPT?.alphaScale ? c * ADAPT.alphaScale : c;
+    if (CFG.masterMode !== 'v3') return Math.min(.7, base); // v1: identical to the champion's read weight
+    // v3: the champion's read weight, scaled by the master's own recent calibration (incl. the counter-read term).
+    return Math.min(.7, base * (DISCIPLINE ? DISCIPLINE.factor : 1));
+  }
+  return a && ADAPT?.alphaScale ? Math.min(.7, a * ADAPT.alphaScale) : Math.min(.7, a);
+}
 // The candidate set + raw model logits for the player's NEXT choice, from the AI's public view. The
 // main thread stores it and, once the turn's public log shows what the player did, sends it back as a read.
 export function foePredict(view, db) {

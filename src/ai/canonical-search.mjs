@@ -37,8 +37,8 @@ import {bootCanonical,createSimulation,saveSimulation,restoreSimulation,simulati
 export {bootCanonical,CANONICAL_COMMIT,REPLACEMENT_BUILD};
 export const SEARCH_BUILD='20261118-ai-elite-v3', COMMAND_BUILD='kanto-crown-v72';
 if(RUNTIME_COMMAND!==COMMAND_BUILD||REPLACEMENT_BUILD!=='public-reserves-v71')throw Error('规则推演与联赛替补版本不匹配');
-import {isCrown,replyPriors,studyRoots} from './circuit/crown.mjs?v=crown-72';
-import {simReplyPrior,exploitMix,exploitAlpha,crownReadWeight} from './expert/human-prior.mjs?v=human-prior-v2';
+import {isCrown,replyPriors,studyRoots,safeBlend} from './circuit/crown.mjs?v=crown-72';
+import {simReplyPrior,exploitMix,exploitAlpha,crownReadWeight,masterMode,masterKappa,levelTwo} from './expert/human-prior.mjs?v=human-prior-v2';
 import {valueBlend} from './expert/value-model.mjs?v=value-v1';
 const keyOf=xs=>xs.map(actionKey).join('|');
 const normalized=xs=>{const sum=xs.reduce((n,x)=>n+Math.max(0,x),0);return sum>0?xs.map(x=>Math.max(0,x)/sum):xs.map(()=>1/xs.length);};
@@ -177,7 +177,7 @@ export function canonicalSearch(view,db,{seed=hash(JSON.stringify(view)),deadlin
    if(!opp.length)throw Error('canonical opponent has no legal action');
    // Human-expert opponent model: make sure the replies strong ladder players actually choose are columns,
    // and remember their predicted frequencies for the "read" mix after solving.
-   let qh=null;const alpha=exploitAlpha(view.profile.tier);
+   let qh=null;const alpha=exploitAlpha(view.profile.master?'master':view.profile.tier);
    if(alpha&&!view.double&&!view.firstFaintLoses){try{const pool=rankedJointActions(b,1,{perSlot:16,joints:24}),qp=simReplyPrior(b,1,pool.map(x=>x.actions),fullDb);
     if(qp){const has=new Set(opp.map(x=>keyOf(x.actions)));let added=0;for(const [x] of pool.map((x,j)=>[x,qp[j]]).sort((u,v)=>v[1]-u[1]).slice(0,3)){if(added<2&&!has.has(keyOf(x.actions))){opp.push(x);has.add(keyOf(x.actions));added++;}}qh=simReplyPrior(b,1,opp.map(x=>x.actions),fullDb);}
    }catch(error){notes.add('高分应对模型跳过：'+String(error.message||error).slice(0,100));}}
@@ -213,11 +213,25 @@ export function canonicalSearch(view,db,{seed=hash(JSON.stringify(view)),deadlin
   }catch(error){if(error instanceof BudgetStop){incomplete++;break;}notes.add('深层样本被弃用：'+String(error.message||error).slice(0,140));}
  }
  const game=solveBeliefGame(records.map(r=>r.matrix),{iterations:1600,prior:roots.map(r=>r.prior)});
- let finalPolicy=game.policy,humanModel=null;const alphaH=exploitAlpha(view.profile.tier);
+ let finalPolicy=game.policy,humanModel=null;const alphaH=exploitAlpha(view.profile.master?'master':view.profile.tier);
+ // 宝可梦大师 master-levelk-v1: the player model is a mixture of "plays like a strong human" and "counter-reads
+ // what I am expected to do" (best reply to my equilibrium). kappa is fitted online from this player's public
+ // choices; a counter-reader therefore gets read one level deeper instead of farming my reads.
+ const v3=view.profile.master&&masterMode()==='v3',kappa=v3?masterKappa():0;
+ if(kappa&&!rescued)for(const r of records){if(!r.qh||r.qh.length!==r.opponent.length)continue;const l2=levelTwo(game.policy,r.matrix);const q=r.qh.map((x,j)=>x*Math.exp(kappa*l2[j])),z=q.reduce((n,x)=>n+x,0);if(z>0)r.qh=q.map(x=>x/z);
+  if(r.replyPrior&&r.replyPrior.length===r.qh.length){const h=.5;r.replyPrior=r.replyPrior.map((x,j)=>(1-h)*x+h*r.qh[j]);}}
  if(alphaH&&!rescued&&records.every(r=>r.qh&&r.qh.length===r.opponent.length)){const mix=exploitMix(game.policy,records.map(r=>r.matrix),records.map(r=>r.qh),alphaH);
-  if(mix){const dom=new Set(game.dominatedRows||[]);finalPolicy=mix.policy.map((x,i)=>dom.has(i)?0:x);humanModel={alpha:+alphaH.toFixed(3),worlds:records.length,readBest:roots[mix.values.indexOf(Math.max(...mix.values))]?.key};}}
+  if(mix){const dom=new Set(game.dominatedRows||[]);let mixed=mix.policy,safe=null;
+   // 宝可梦大师: a read may never cost more than a sliver of the equilibrium's worst-case value.
+   if(view.profile.master&&masterMode()==='v2'){safe=safeBlend(mix.policy,game.policy,records.map(r=>({matrix:r.matrix})),.02);mixed=safe.p;}
+   finalPolicy=mixed.map((x,i)=>dom.has(i)?0:x);humanModel={alpha:+alphaH.toFixed(3),worlds:records.length,readBest:roots[mix.values.indexOf(Math.max(...mix.values))]?.key,...(safe?{safeBlend:+safe.blend.toFixed(3)}:{})};}}
+ // Export the level-2 reply of THIS turn (best reply to the policy actually played) so the public record can
+ // later tell whether the player counter-read. Keys match foePredict candidates.
+ let levelTwoKeys=null;if(v3&&!view.double){try{const fv=view.opponent[view.active[1][0]],acc=new Map();
+  for(const r of records){const l2=levelTwo(finalPolicy,r.matrix);r.opponent.forEach((as,j)=>{const a=as[0];if(!a)return;const k=a.kind==='switch'?'switch:'+a.index:a.kind==='move'&&!a.mechanic?'move:'+(fv?.moves?.[a.index]?.id||'?'):null;if(!k)return;const o=acc.get(k)||[0,0];o[0]+=l2[j];o[1]++;acc.set(k,o);});}
+  levelTwoKeys=Object.fromEntries([...acc].map(([k,[s,n]])=>[k,+(s/n).toFixed(3)]));}catch(e){levelTwoKeys=null;}}
  let policy=roots.map((root,i)=>({key:root.key,weight:finalPolicy[i]})).filter(p=>p.weight>=.004);
  if(!policy.length)policy=[{key:roots[finalPolicy.indexOf(Math.max(...finalPolicy))].key,weight:1}];
  const sum=policy.reduce((n,p)=>n+p.weight,0);policy=policy.map(p=>({...p,weight:p.weight/sum})).sort((a,b)=>b.weight-a.weight||a.key.localeCompare(b.key));
- return{build:SEARCH_BUILD,commandVersion:COMMAND_BUILD,replacementBuild:REPLACEMENT_BUILD,commit:CANONICAL_COMMIT,rootStudy:upper?studyRoots(roots,records,game):null,policy,actionMap:new Map(roots.map(r=>[r.key,r.actions])),info:{humanModel,valueBlend:ctx.valueBlend||0,worlds:records.length,nodes:ctx.nodes,depth:upper&&!refined?(rescued?1:Math.min(2,fullDepth)):ctx.depth,refinedWorlds:refined,...(upper?{duelExtensions:ctx.duelTails}:{}),checkpointUsed:rescued,incompleteWorlds:incomplete,rootActions:roots.length,opponentActions:records.map(r=>r.opponent.length),value:Math.round(game.value*10000)/10000,exploitability:Math.round(game.exploitability*10000)/10000,elapsed:Math.round(performance.now()-started),notes:[...notes].slice(0,8)}};
+ return{build:SEARCH_BUILD,commandVersion:COMMAND_BUILD,replacementBuild:REPLACEMENT_BUILD,commit:CANONICAL_COMMIT,rootStudy:upper?{...studyRoots(roots,records,game),columns:records.map(r=>r.opponent)}:null,policy,actionMap:new Map(roots.map(r=>[r.key,r.actions])),info:{humanModel,levelTwo:levelTwoKeys,kappa,valueBlend:ctx.valueBlend||0,worlds:records.length,nodes:ctx.nodes,depth:upper&&!refined?(rescued?1:Math.min(2,fullDepth)):ctx.depth,refinedWorlds:refined,...(upper?{duelExtensions:ctx.duelTails}:{}),checkpointUsed:rescued,incompleteWorlds:incomplete,rootActions:roots.length,opponentActions:records.map(r=>r.opponent.length),value:Math.round(game.value*10000)/10000,exploitability:Math.round(game.exploitability*10000)/10000,elapsed:Math.round(performance.now()-started),notes:[...notes].slice(0,8)}};
 }
