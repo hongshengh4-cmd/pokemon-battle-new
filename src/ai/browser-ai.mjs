@@ -42,6 +42,22 @@ import {laneCount,fuse} from './circuit/lanes.mjs?v=crown-72';
 export {AI_BUILD,resolveTrainerAI,TIER_WIRING_BUILD,COMMAND_BUILD};
 import {REPLACEMENT_BUILD,rankReplacementPlans,chooseReplacementPlan} from './replacement-policy.mjs?v=public-reserves-v71&expert=human-prior-v2';
 export {REPLACEMENT_BUILD};
+// tactician-v1 高手战术层：后台搜索超时／出错时，前台不再退回“只看属性”的应急策略，而是直接用战术层（算伤害、看速度、推演对攻）决定。
+import {tacticianPolicy,setTacticianData,TACTICIAN_BUILD} from './expert/tactician.mjs?v=tactician-v2';
+export {TACTICIAN_BUILD};
+try{if(typeof document!=='undefined'&&typeof fetch==='function')fetch(new URL('../data/levelup.json?v=seven-tier-v71',import.meta.url)).then(r=>r.ok?r.json():null).then(x=>{if(x)setTacticianData({levelup:x});}).catch(()=>{});}catch(_){}
+function tacticalQuick(b,slot,reserved,s){
+ try{
+  if(b.double||slot!==0||b.firstFaintLoses||globalThis.__PKM_NO_TACTICIAN)return null;
+  const B=globalThis.PKMBattle;if(!B?._dex||!B?._moves)return null;
+  const profile=s?.profile||b.aiProfile||resolveTrainerAI({}),view=observation(b,profile,s?.memory||{}),tier=view.profile?.master?'master':searchTier(profile.tier);
+  const tac=tacticianPolicy(view,{dex:B._dex,moves:B._moves,learnsets:B._circuitLearnsets},{tier:TIERS[tier]||tier==='master'?tier:'regular',seed:hash(JSON.stringify(view)),actionKey});if(!tac?.policy?.length)return null;
+  const legal=legalActions(b,1,slot,reserved),rng=seeded(hash(JSON.stringify(view))^0x2f6b1d);let roll=rng()*tac.policy.reduce((n,p)=>n+p.weight,0),key=tac.policy[0].key;
+  for(const p of tac.policy){roll-=p.weight;if(roll<=0){key=p.key;break;}}
+  const pick=legal.find(a=>actionKey(a)===key)||legal.find(a=>actionKey(a)===tac.policy[0].key);
+  return pick?{...pick}:null;
+ }catch(_){return null;}
+}
 export function profileForBattle(cfg,difficulty,enemyKey){
  if(cfg?.aiProfile?.version===AI_BUILD&&cfg.aiProfile.wiringVersion===TIER_WIRING_BUILD&&TIERS[cfg.aiProfile.tier]){
   // Import only supported scene profile fields; unrelated old-card metadata must not
@@ -137,7 +153,7 @@ export class BrowserBattleAI{
   const promise=(async()=>{
    let result;
    try{await this._ensure();result=await this._pool(view,hash(key)^this.salt,s.profile.settings.milliseconds);if(!Array.isArray(result.actions)||result.actions.length!==(b.double?2:1))throw Error('AI未返回完整行动');}
-   catch(error){const reserved=new Set(),actions=Array.from({length:b.double?2:1},(_,slot)=>{const a=quickChoice(b,slot,reserved,s.memory);if(a.kind==='switch')reserved.add(a.index);return a});result={build:AI_BUILD,mode:'emergency',actions,info:{mode:'emergency',tier:s.profile.tier,label:s.profile.label,worlds:0,visits:0,reasons:[String(error.message||error)]}};}
+   catch(error){let tactical=false;const reserved=new Set(),actions=Array.from({length:b.double?2:1},(_,slot)=>{const t=tacticalQuick(b,slot,reserved,s),a=t||quickChoice(b,slot,reserved,s.memory);if(t)tactical=true;if(a.kind==='switch')reserved.add(a.index);return a});result={build:AI_BUILD,mode:'emergency',actions,info:{mode:'emergency',tier:s.profile.tier,label:s.profile.label,worlds:0,visits:0,reasons:[String(error.message||error),...(tactical?['战术层接管：按伤害／速度／对攻推演决策']:[])]}};}
    if(s.key===key&&b.turnCount===s.turn&&b.activeSlots[1].join(',')===s.active){s.result=result;emit(result.info)}
    return result;
   })();s.promise=promise;return promise;
@@ -149,7 +165,7 @@ export class BrowserBattleAI{
    const candidate=s.result.actions[slot];if(candidate)action=legal.find(a=>actionKey(a)===actionKey(candidate));
    if(action&&slot===0&&s.result.info?.foePredict)try{armFoeRead(s.foeMem,s.result.info.foePredict,b._ps);}catch(_){}
   }
-  if(!action){action=quickChoice(b,slot,reserved,s?.memory);b.aiInfo={mode:'emergency',tier:s?.profile.tier,label:s?.profile.label,reasons:['同步安全策略：无可用的本回合搜索结果'],build:AI_BUILD};s?.onStatus(b.aiInfo,s.profile)}
+  if(!action){const t=tacticalQuick(b,slot,reserved,s);action=t||quickChoice(b,slot,reserved,s?.memory);b.aiInfo={mode:'emergency',tier:s?.profile.tier,label:s?.profile.label,reasons:['同步安全策略：无可用的本回合搜索结果',...(t?['战术层接管：按伤害／速度／对攻推演决策']:[])],build:AI_BUILD};s?.onStatus(b.aiInfo,s.profile)}
   action=storyMega(b,slot,legal,action,s);
   if(s)s.planned.set(slot,{turn:b.turnCount,from:b.activeSlots[1][slot],action:{kind:action.kind,index:action.index,mechanic:action.mechanic||null}});
   return{...action,...(action.target?{target:{...action.target}}:{})};
@@ -188,7 +204,9 @@ export class BrowserBattleAI{
 }
 export function showAIStatus(element,info,profile){
  if(!element)return;const mode=info.mode||'ready',labels={ready:'剧情AI · 就绪',thinking:'剧情AI · 后台思考中', 'poke-engine':'Foul Play策略 · poke-engine搜索','hybrid-search':'WASM＋Showdown · 联合前瞻','showdown-search':'Showdown规则 · 多假设前瞻',compatibility:'兼容AI · 近似前瞻',emergency:'安全AI · 临时降级'};
- element.dataset.mode=mode;element.textContent=`${profile.label} · 联赛指挥 v7.2${info.lanes>1?' ×'+info.lanes:''} · ${labels[mode]||mode}`;
+ // tactician-v2 快速通道：这回合由战术层主导、搜索只做短时参考，状态栏如实写明（否则会显示成“兼容AI／近似前瞻”之类容易误会的字样）。
+ const fast=info.tactician?.fast&&mode!=='emergency'&&mode!=='thinking'&&mode!=='ready';
+ element.dataset.mode=mode;element.textContent=`${profile.label} · 联赛指挥 v7.2${info.lanes>1?' ×'+info.lanes:''} · ${fast?'战术层主导 · 快速决策':labels[mode]||mode}`;
  const intent={teaching:'指导赛',restrained:'收敛实力',casual:'非认真对战',serious:'认真对战'}[profile.intent]||'';
- element.title=[info.master?.oracle?`宝可梦大师：已读取你的完整配置（${info.master.team} 只宝可梦的招式、道具、特性、性格／努力值／个体值、太晶属性、未出场队员与当前状态），每个推演世界都是真实队伍；会识别你是否在反读它，并多想一层；不读取你本回合的指令，也不读取随机数`:'指挥策略：联赛指挥 v7.2（公开信息）',info.lanes?`本回合 ${info.lanes} 条独立搜索；按完整联合行动合票`:'' ,info.crown?`高档指挥：${info.crown.fused?'多路策略合并':info.crown.worlds+' 组规则矩阵'}；${info.crown.guarded||0} 个公开风险项；不读取对手指令`:'',info.humanPrior?`高分对局先验：Showdown 天梯 ≥1800 对局学习的出招模型，λ=${info.humanPrior.lambda}${info.humanPrior.top?`；高手倾向 ${String(info.humanPrior.top.key).replace(/^move:(\d+).*/,(_,i)=>`第${+i+1}个招式`).replace(/^switch:(\d+)/,(_,i)=>`换上${+i+1}号队员`)}（${Math.round(info.humanPrior.top.p*100)}%）`:''}`:info.canonical?.humanModel?`高分对局读招：按天梯≥1800玩家的应对习惯做最优反制，混合度 α=${info.canonical.humanModel.alpha}`:'',info.canonical?.valueBlend?`局势评估：${info.canonical.valueBlend>=1?"采用":`${Math.round(info.canonical.valueBlend*100)}% 融合`}从 1.28 万场天梯≥1800 对局胜负中学习的局势估值`:'',info.foeRead?.discipline?`大师读心：反读倾向 κ=${info.foeRead.kappa??0}（越高越说明你在针对它的预判出招，它会再多想一层），最近预测校准 ×${info.foeRead.discipline.factor}`:'',info.foeRead?.n?`对手习惯读取：已观察你 ${info.foeRead.n} 次公开选择（换人倾向 ${info.foeRead.beta>0?'+':''}${info.foeRead.beta}，抢伤害倾向 ${info.foeRead.gamma>0?'+':''}${info.foeRead.gamma}，重复出招 ${info.foeRead.rho>0?'+':''}${info.foeRead.rho}），读招力度 ×${info.foeRead.alphaScale}`:'',info.circuit?`联赛复核：${info.circuit.worlds} 个假设／${info.circuit.calcCalls} 次伤害查询；配装来源 ${Object.keys(info.circuit.sources).join('、')}（F=对战工厂，R=随机单打，D=随机双打，local=自定义兜底）`:'',info.circuit?.verdict||'',`人物档位：${TIERS[profile.storyTier]?.label||profile.label} → 本场：${profile.label}（${intent}）`,`档位来源：${profile.source||'默认'}`,profile.reason?`配置理由：${profile.reason}`:'',profile.characterName?`人物资料：${profile.characterName} / ${profile.characterTier||profile.characterTierStatus||'未指定'} / ${profile.characterTierSource||'—'}`:'',...(profile.tierWarnings||[]),info.worlds?`${info.worlds}组公开信息假设；${info.visits||0}次MCTS访问；${info.nodes||0}次规则推演；${info.elapsed||0}毫秒`:'',...(info.reasons||[]),'开战时的敌方缺省努力值由培养模块生成；回合中不改面板，不读取玩家未公开指令。双打和特殊机制不等同于原版Foul Play。'].filter(Boolean).join('\n');
+ element.title=[fast?`快速通道：单打里战术层（伤害／速度／对攻推演）已给出结论，搜索预算 ${info.tactician.fast.full} → ${info.tactician.fast.budget} 毫秒，只在几个选择几乎一样好时作参考`:'',info.master?.oracle?`宝可梦大师：已读取你的完整配置（${info.master.team} 只宝可梦的招式、道具、特性、性格／努力值／个体值、太晶属性、未出场队员与当前状态），每个推演世界都是真实队伍；会识别你是否在反读它，并多想一层；不读取你本回合的指令，也不读取随机数`:'指挥策略：联赛指挥 v7.2（公开信息）',info.lanes?`本回合 ${info.lanes} 条独立搜索；按完整联合行动合票`:'' ,info.crown?`高档指挥：${info.crown.fused?'多路策略合并':info.crown.worlds+' 组规则矩阵'}；${info.crown.guarded||0} 个公开风险项；不读取对手指令`:'',info.humanPrior?`高分对局先验：Showdown 天梯 ≥1800 对局学习的出招模型，λ=${info.humanPrior.lambda}${info.humanPrior.top?`；高手倾向 ${String(info.humanPrior.top.key).replace(/^move:(\d+).*/,(_,i)=>`第${+i+1}个招式`).replace(/^switch:(\d+)/,(_,i)=>`换上${+i+1}号队员`)}（${Math.round(info.humanPrior.top.p*100)}%）`:''}`:info.canonical?.humanModel?`高分对局读招：按天梯≥1800玩家的应对习惯做最优反制，混合度 α=${info.canonical.humanModel.alpha}`:'',info.canonical?.valueBlend?`局势评估：${info.canonical.valueBlend>=1?"采用":`${Math.round(info.canonical.valueBlend*100)}% 融合`}从 1.28 万场天梯≥1800 对局胜负中学习的局势估值`:'',info.foeRead?.discipline?`大师读心：反读倾向 κ=${info.foeRead.kappa??0}（越高越说明你在针对它的预判出招，它会再多想一层），最近预测校准 ×${info.foeRead.discipline.factor}`:'',info.foeRead?.n?`对手习惯读取：已观察你 ${info.foeRead.n} 次公开选择（换人倾向 ${info.foeRead.beta>0?'+':''}${info.foeRead.beta}，抢伤害倾向 ${info.foeRead.gamma>0?'+':''}${info.foeRead.gamma}，重复出招 ${info.foeRead.rho>0?'+':''}${info.foeRead.rho}），读招力度 ×${info.foeRead.alphaScale}`:'',info.circuit?`联赛复核：${info.circuit.worlds} 个假设／${info.circuit.calcCalls} 次伤害查询；配装来源 ${Object.keys(info.circuit.sources).join('、')}（F=对战工厂，R=随机单打，D=随机双打，local=自定义兜底）`:'',info.circuit?.verdict||'',`人物档位：${TIERS[profile.storyTier]?.label||profile.label} → 本场：${profile.label}（${intent}）`,`档位来源：${profile.source||'默认'}`,profile.reason?`配置理由：${profile.reason}`:'',profile.characterName?`人物资料：${profile.characterName} / ${profile.characterTier||profile.characterTierStatus||'未指定'} / ${profile.characterTierSource||'—'}`:'',...(profile.tierWarnings||[]),info.worlds?`${info.worlds}组公开信息假设；${info.visits||0}次MCTS访问；${info.nodes||0}次规则推演；${info.elapsed||0}毫秒`:'',...(info.reasons||[]),'开战时的敌方缺省努力值由培养模块生成；回合中不改面板，不读取玩家未公开指令。双打和特殊机制不等同于原版Foul Play。'].filter(Boolean).join('\n');
 }

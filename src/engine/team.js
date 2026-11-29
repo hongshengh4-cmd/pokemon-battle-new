@@ -1,7 +1,8 @@
 /* Team building, learnset legality and automatic move selection. */
 (function (root) {
   'use strict';
-  let DEX = {}, MOVES = {}, LEARNSETS = {};
+  let DEX = {}, MOVES = {}, LEARNSETS = {}, LEVELUP = {};
+  function setLevelup(table) { LEVELUP = table && typeof table === 'object' ? table : {}; }
   const normId = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   function setData(dex, moves, learnsets) { DEX = dex || {}; MOVES = moves || {}; LEARNSETS = learnsets || {}; }
 
@@ -88,7 +89,21 @@
     if (!pool.length) {
       // Species has no current-generation learnset data in the dataset; use the
       // old heuristic so the Pokemon remains playable, and let validation warn.
-      pool = Object.keys(MOVES);
+      // auto-moves-fallback-v2: the old fallback offered EVERY move in the game, so such species were
+      // handed Z-Moves, Max/G-Max Moves and other species' signature moves (which then fail or are
+      // rejected in battle). Prefer real level-up data when the page provided it; otherwise only
+      // ordinary moves of the species' own types plus Normal.
+      const table = LEVELUP[sid];
+      if (Array.isArray(table)) pool = [...new Set(table.filter(([lv, id]) => lv <= level && MOVES[id]).map(([, id]) => id))];
+      if (!pool.length) {
+        const types = new Set([...(species.types || []), 'Normal']);
+        pool = Object.keys(MOVES).filter(id => {
+          const m = MOVES[id];
+          return m && !m.isZ && !m.isMax && !/^(max|gmax)/.test(id) && types.has(m.type) && !m.ohko && !m.selfdestruct
+            && !m.flags?.recharge && !m.flags?.charge && (m.basePower || 0) <= 95 && (m.pp || 0) >= 10 && (m.num || 0) > 0 && (m.num || 0) <= 742;
+        });
+      }
+      if (!pool.length) pool = Object.keys(MOVES).filter(id => !MOVES[id].isZ && !MOVES[id].isMax && !/^(max|gmax)/.test(id));
     }
     const scored = pool.map(id => ({ id, move: MOVES[id] })).filter(x => x.move);
     const damage = scored.filter(x => x.move.basePower > 0)
@@ -152,7 +167,7 @@
     return { ok: errors.length === 0, errors, warnings };
   }
 
-  const api = { setData, legalInfo, legalMoves, hasLearnset, isLegalMove, chooseAutoMoves, validateTeam, normId, megaForms, gmaxForm, mechanicOf };
+  const api = { setData, setLevelup, legalInfo, legalMoves, hasLearnset, isLegalMove, chooseAutoMoves, validateTeam, normId, megaForms, gmaxForm, mechanicOf };
   root.PKMTeam = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

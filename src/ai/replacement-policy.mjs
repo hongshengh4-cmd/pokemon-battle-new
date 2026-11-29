@@ -8,6 +8,7 @@
  */
 import {replacementPrior} from './expert/human-prior.mjs?v=human-prior-v2';
 import {effectiveness} from './tactical-policy.mjs?v=20261118-ai-elite-v3';
+import {tacticianReplacement} from './expert/tactician.mjs?v=tactician-v2';
 export const REPLACEMENT_BUILD='public-reserves-v71';
 const id=x=>String(x??'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,Number(x)||0));
@@ -193,6 +194,14 @@ export function rankReplacementPlans(view,request,db,{limit=48}={}){
   if(s.kind!=='revive'&&passes>0)visit(at+1,[...actions,{kind:'pass',slot:s.slot}],used,switches,passes-1,score,[...details,null]);
  }
  visit(0,[],new Set(request.reserved||[]),initialSwitches,initialPasses,0,[]);
+ // tactician-v1: singles faint replacement —— 用“对攻推演”的结果给每个后备加权（以一只宝可梦的体力为单位 ×70 分）。
+ try{
+  const s0=request.slots?.[0];
+  if(!globalThis.__PKM_NO_TACTICIAN&&!view.double&&!view.firstFaintLoses&&request.slots?.length===1&&s0?.kind==='switch'&&(request.totalSlots||1)===1&&out.length>1){
+   const tac=tacticianReplacement(view,db,[...new Set(s0.candidates||[])],{tier:view.profile?.tier,seed:(view.turn||0)*2654435761>>>0});
+   if(tac){const top=Math.max(...tac.values.values());for(const plan of out){const a=plan.actions[0];if(a?.kind!=='switch'||!tac.values.has(a.index)||plan.details[0]?.entryDeath)continue;const d=tac.values.get(a.index)-top;plan.score+=70*d;plan.details[0].tactician=Math.round(tac.values.get(a.index)*100)/100;if(d===0)plan.details[0].reasons.push('战术层：对攻推演最占优的后备');}}
+  }
+ }catch{}
  return out.sort((a,b)=>b.score-a.score||a.key.localeCompare(b.key)).slice(0,Math.max(1,limit));
 }
 export function chooseReplacementPlan(plans,profile,{rng=()=>1}={}){

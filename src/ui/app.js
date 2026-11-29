@@ -2853,7 +2853,7 @@ import {AI_TEST_UI_BUILD,legacyDifficultyForTest,profileForTestUI} from './ai-te
       fetch('./src/data/learnsets.json?v=seven-tier-v71').then(r => r.json()),
       fetch('./src/data/zh-names.json?v=seven-tier-v71').then(r => r.ok ? r.json() : {}).catch(() => ({})),
       fetch('./src/data/sprite-map.json?v=1.3.20').then(r => r.ok ? r.json() : {}).catch(() => ({})),
-      fetch('./src/data/levelup.json?v=1.3.2').then(r => r.ok ? r.json() : {}).then(x => { LEVELUP = x || {}; }).catch(() => {}),
+      fetch('./src/data/levelup.json?v=1.3.2').then(r => r.ok ? r.json() : {}).then(x => { LEVELUP = x || {}; try { window.PKMTeam?.setLevelup?.(LEVELUP); } catch (_) {} }).catch(() => {}),
       fetch('./src/data/move-desc-zh.json?v=1.3.7').then(r => r.ok ? r.json() : {}).then(x => { if (window.PKMMoveInfo) PKMMoveInfo.setDesc(x); }).catch(() => {}),
     ]);
     ZH = OFFICIAL_NAMES.overlay(zh || {});

@@ -694,29 +694,44 @@ import {REPLACEMENT_BUILD} from './replacement-policy.mjs?v=public-reserves-v71&
 import {report as circuitReport,advise,blendPolicies} from './circuit/council.mjs?v=crown-72&expert=human-prior-v2';
 import {isCrown,crownPolicy,CROWN_BUILD} from './circuit/crown.mjs?v=crown-72';
 import {blendRoot,ownPrior,EXPERT_LAMBDA,EXPERT_BUILD,setFoeAdaptation,foePredict,masterMode} from './expert/human-prior.mjs?v=human-prior-v2';
+import {tacticianPolicy,blendTactician,TACTICIAN_BUILD} from './expert/tactician.mjs?v=tactician-v2';
 if(CROWN_BUILD!=='crown-review-72')throw Error('高档指挥版本不匹配');
 let readyPromise,environment;
 export async function boot(){
  if(readyPromise)return readyPromise;
  readyPromise=(async()=>{
   const [dex,moves,learnsets]=await Promise.all(['pokedex','moves','learnsets'].map(async name=>{const r=await fetch(new URL(`../data/${name}.json?v=seven-tier-v71`,import.meta.url));if(!r.ok)throw Error(name+': HTTP '+r.status);return r.json();}));
+  // tactician-v1: level-up tables let the tactical layer assume what an unrevealed opposing move set usually is.
+  let levelup=null;try{const r=await fetch(new URL('../data/levelup.json?v=seven-tier-v71',import.meta.url));if(r.ok)levelup=await r.json();}catch(e){levelup=null;}
   let native=null,catalogSets=null,wasmError=null,canonical=null,canonicalError=null,canonicalCommit=null;
   try{await init({module_or_path:new URL('./wasm/poke-search_bg.wasm?v='+NATIVE_BUILD,import.meta.url)});native=search;const raw=JSON.parse(catalog());catalogSets=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,new Set(v.map(id))]));}catch(e){wasmError=String(e.message||e);}
   const module=await import('./canonical-search.mjs?v='+AI_BUILD+'&cmd=kanto-crown-v72&replacement='+REPLACEMENT_BUILD+'&expert=human-prior-v2');
    if(module.REPLACEMENT_BUILD!==REPLACEMENT_BUILD||module.SEARCH_BUILD!==AI_BUILD||module.COMMAND_BUILD!=='kanto-crown-v72')throw Error('规则前瞻模块版本不匹配');
   try{module.bootCanonical();canonical=module.canonicalSearch;canonicalCommit=module.CANONICAL_COMMIT;
   }catch(e){canonicalError=String(e.message||e);if(canonicalError.includes('版本不匹配'))throw e;}
-  environment={db:{dex,moves,learnsets,supportedMoves:catalogSets?.moves},native,catalog:catalogSets,wasmError,canonical,canonicalError,canonicalCommit};return environment;
+  environment={db:{dex,moves,learnsets,levelup,supportedMoves:catalogSets?.moves},native,catalog:catalogSets,wasmError,canonical,canonicalError,canonicalCommit};return environment;
  })();return readyPromise;
 }
 function styleWeight(actions,view,db){const style=view.profile.style;if(style==='balanced')return 1;let weight=1;for(let slot=0;slot<actions.length;slot++){const a=actions[slot];if(a.kind!=='move'){if(style==='defensive')weight*=1.05;continue;}const p=view.own[view.active[0][slot]],m=db.moves[p?.moves[a.index]?.id];if(!m)continue;if(style==='aggressive'&&m.category!=='Status'||style==='defensive'&&(m.heal||m.volatileStatus==='protect')||style==='setup'&&m.boosts||style==='disruptive'&&(m.status||m.sideCondition))weight*=1.12;}return weight;}
+// tactician-v2：单打里战术层可用时，馆主及以上档位的搜索预算（毫秒）。改成 0 = 关闭快速通道，恢复原来的完整思考时间。
+export const FAST_MS=150;
+// 只对原预算 ≥ FAST_FROM_MS 的档位生效（馆主 1.2 秒、精英 5 秒、天王 7 秒、冠军／大师 9 秒）；普通、资深等低档完全不变。
+export const FAST_FROM_MS=1000;
+function fastBudget(){const f=globalThis.__TAC_FLAGS;return f&&'fast' in f?Number(f.fast)||0:FAST_MS;}
 export function decide(view,env,{seed=hash(JSON.stringify(view)),iterations=0,expert='balanced'}={}){
  if(!view||!Array.isArray(view.own)||!view.own.length||view.own.length>6||!Array.isArray(view.opponent)||!view.opponent.length||view.opponent.length>6)throw Error('invalid observation');
  // Never trust a caller-provided search budget. Only registered scene tiers.
  // 宝可梦大师 = the champion search over the player's real configuration (view.oracle); same budget as champion.
  const rawTier=TIERS[view.profile?.tier]?view.profile.tier:'regular',master=rawTier==='master'||view.profile?.master===true&&rawTier==='champion',tier=master?'champion':rawTier;
  view={...view,profile:{...view.profile,tier,master,masterMode:master?masterMode():undefined,label:master?'宝可梦大师':TIERS[tier].label,settings:{...TIERS[tier],label:master?'宝可梦大师':TIERS[tier].label,omniscient:master}}};if(!master)delete view.oracle;
- const {db}=env,rng=seeded(seed),settings=view.profile.settings,started=performance.now(),deadline=started+settings.milliseconds;
+ const {db}=env,rng=seeded(seed);
+ // tactician-v2 快速通道：单打里战术层先算。它给出策略后，后面的搜索只起“近似平手时的参考”作用
+ // （融合权重 0.88–0.92），所以把搜索预算压到 FAST_MS，不再让玩家每回合等 1–9 秒。
+ // 双打 / 先倒下即输 / 战术层不可用时，预算完全不变。
+ let tacPre=null,tacPreError='';const fullMs=view.profile.settings.milliseconds,fastMs=fastBudget();
+ if(!view.double&&!view.firstFaintLoses&&!globalThis.__PKM_NO_TACTICIAN){try{tacPre=tacticianPolicy(view,db,{tier,seed,actionKey});}catch(e){tacPreError=String(e.message||e);}}
+ if(tacPre&&fastMs>0&&fullMs>=FAST_FROM_MS&&fastMs<fullMs)view={...view,profile:{...view.profile,settings:{...view.profile.settings,milliseconds:fastMs}}};
+ const settings=view.profile.settings,started=performance.now(),deadline=started+settings.milliseconds;
  // In-battle read of this player's public habits (elite/champion use it to scale their exploitation).
  let foeRead=null;try{foeRead=['elite','champion','ace','leader'].includes(tier)?setFoeAdaptation(view.memory,{master}):setFoeAdaptation(null);}catch(e){setFoeAdaptation(null);}
  let circuit=null,circuitError='';try{if(expert!=='native')circuit=circuitReport(view,{...db,supportedMoves:null},seed,started+Math.min(125,settings.milliseconds*.16));}catch(e){circuitError=String(e.message||e);}
@@ -784,8 +799,24 @@ export function decide(view,env,{seed=hash(JSON.stringify(view)),iterations=0,ex
  if(expertInfo)tacticalNotes.push(`高分对局先验 λ=${expertInfo.lambda}`);else if(canonicalInfo?.humanModel)tacticalNotes.push(`高分对局应对模型：读招 α=${canonicalInfo.humanModel.alpha}`);
  const routed=expert==='native'&&!canonicalInfo?{policy,why:'独立原生专家：按 Foul Play 跨假设访问占比合成'}:advise(policy,actionMap,view,circuit,db);policy=routed.policy;if(routed.why)tacticalNotes.push(routed.why);if(circuitError)reasons.push('伤害复核跳过：'+circuitError);
  const reviewed=isCrown(tier)?crownPolicy(view,db,policy,actionMap,rootStudy,circuit):null;if(reviewed)policy=reviewed.policy;
- const key=samplePolicy(policy,reviewed?{window:0,mistake:0}:canonicalInfo?{window:0,mistake:settings.mistake}:settings,rng),actions=actionMap.get(key);if(!actions)throw Error('no legal AI decision');
- const out={replacementBuild:REPLACEMENT_BUILD,commandVersion:'kanto-crown-v72',build:AI_BUILD,mode,actions,root:policy.map(p=>({key:p.key,weight:p.weight})),info:{mode,expert,humanPrior:expertInfo,foeRead,foePredict:nextRead,...(reviewed?{crown:{...reviewed.info,selected:key}}:{}),circuit:circuit?{worlds:circuit.n,calcCalls:circuit.calls,sources:circuit.source,verdict:routed.why}:null,tacticsBuild:TACTICS_BUILD,tacticalNotes,tier,master:master?{oracle:!!view.oracle,team:view.oracle?.team?.length||0}:null,label:settings.label,worlds:canonicalInfo?.worlds||worlds,nativeWorlds:worlds,visits:totalVisits,nodes,elapsed:Math.round(performance.now()-started),canonical:canonicalInfo?{commit:env.canonicalCommit,...canonicalInfo}:null,reasons:[...new Set(reasons)].slice(0,12),policy:policy.slice(0,12).map(p=>({key:p.key,weight:Math.round(p.weight*10000)/10000}))}}
+ // tactician-v1 高手战术层：算伤害、看速度、推演对攻之后的价值，与上面的搜索策略做几何融合。
+ // 只用公开信息（宝可梦大师除外，沿用既有的完整读取设定）；不改任何数值。
+ let tactician=null;
+ // 每一路并行指挥（balanced / native / rules）都接战术层：多路融合时不会被未接战术层的那一路稀释。
+ if(!view.double&&!view.firstFaintLoses&&!globalThis.__PKM_NO_TACTICIAN){
+  try{
+   if(tacPreError)throw Error(tacPreError);
+   const tac=tacPre;
+   if(tac){
+    for(const a of view.legal[0]){const k=actionKey(a);if(!actionMap.has(k))actionMap.set(k,[a]);}
+    policy=blendTactician(policy.filter(x=>actionMap.has(x.key)),tac,tac.info.blend);tactician=tac.info;
+    tacticalNotes.push(`高手战术层：伤害／速度／对攻推演（${tac.info.worlds} 组公开配置假设，${tac.info.calcCalls} 次伤害计算）`);
+    if(settings.milliseconds<fullMs){tactician={...tactician,fast:{budget:settings.milliseconds,full:fullMs}};tacticalNotes.push(`快速通道：战术层已给出结论，搜索预算 ${fullMs} → ${settings.milliseconds} 毫秒`);}
+   }
+  }catch(e){reasons.push('战术层跳过：'+String(e.message||e));}
+ }
+ const key=samplePolicy(policy,tactician||reviewed?{window:0,mistake:0}:canonicalInfo?{window:0,mistake:settings.mistake}:settings,rng),actions=actionMap.get(key);if(!actions)throw Error('no legal AI decision');
+ const out={replacementBuild:REPLACEMENT_BUILD,commandVersion:'kanto-crown-v72',build:AI_BUILD,mode,actions,root:policy.map(p=>({key:p.key,weight:p.weight})),info:{mode,expert,humanPrior:expertInfo,foeRead,foePredict:nextRead,...(reviewed?{crown:{...reviewed.info,selected:key}}:{}),circuit:circuit?{worlds:circuit.n,calcCalls:circuit.calls,sources:circuit.source,verdict:routed.why}:null,tacticsBuild:TACTICS_BUILD,tactician,tacticalNotes,tier,master:master?{oracle:!!view.oracle,team:view.oracle?.team?.length||0}:null,label:settings.label,worlds:canonicalInfo?.worlds||worlds,nativeWorlds:worlds,visits:totalVisits,nodes,elapsed:Math.round(performance.now()-started),canonical:canonicalInfo?{commit:env.canonicalCommit,...canonicalInfo}:null,reasons:[...new Set(reasons)].slice(0,12),policy:policy.slice(0,12).map(p=>({key:p.key,weight:Math.round(p.weight*10000)/10000}))}}
  if(globalThis.__PKM_EXPOSE_STUDY&&rootStudy)Object.defineProperty(out,'_study',{value:rootStudy,enumerable:false});
  return out;
 }
