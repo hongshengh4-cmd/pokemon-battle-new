@@ -2556,16 +2556,22 @@ html.pkm-kanto-native-fullscreen #pkm-kanto-modal>.bar,html.pkm-kanto-pseudo-ful
 #pkm-kanto-panel .pane-top{display:flex;align-items:center;justify-content:space-between;margin:0 2px 9px}
 #pkm-kanto-panel .pane-top strong{font-size:10px;color:#675d5a}
 #pkm-kanto-panel .pane-top span{font-size:9px;color:#938782}
-#pkm-kanto-panel .party-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-content:start}
+/* pkx-panel-fix p1 */
+#pkm-kanto-panel .party-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:max-content;gap:8px;align-content:start}
 #pkm-kanto-panel .slot-card{position:relative;min-height:104px;padding:9px;border:1px solid #e5d9ce;border-radius:13px;background:linear-gradient(145deg,#fff,#fcfaf6);box-shadow:0 3px 9px rgba(123,85,67,.05);display:grid;grid-template-columns:54px minmax(0,1fr);gap:7px;align-items:center;cursor:pointer;transition:.24s cubic-bezier(.22,1,.36,1)}
 #pkm-kanto-panel .slot-card:hover{border-color:#d97880;transform:translateY(-2px);box-shadow:0 8px 18px rgba(123,85,67,.1)}
 #pkm-kanto-panel .slot-card.selected{border-color:#ce3648;box-shadow:0 0 0 2px rgba(211,59,75,.1);background:#fff9f7}
 #pkm-kanto-panel .slot-card.faint{background:linear-gradient(145deg,#fff7f5,#f6e5e2)}
 #pkm-kanto-panel .slot-card.empty{min-height:86px;border-style:dashed;background:rgba(255,255,255,.4);cursor:default;display:grid;place-items:center;color:#b5a9a3;font-size:10px;box-shadow:none}
 #pkm-kanto-panel .slot-card img{width:52px;height:52px;object-fit:contain;image-rendering:auto}
-#pkm-kanto-panel .mon-meta{min-width:0;overflow:hidden}
-#pkm-kanto-panel .mon-title{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding-right:34px}
-#pkm-kanto-panel .mon-title b{font-size:11px;color:#342f31;overflow-wrap:anywhere}
+#pkm-kanto-panel .mon-meta{min-width:0;overflow:visible}
+#pkm-kanto-panel .mon-title{display:block;line-height:16px;overflow-wrap:anywhere;word-break:break-word}
+#pkm-kanto-panel .mon-title:before{content:"";float:right;width:36px;height:14px}
+#pkm-kanto-panel .mon-title:after{content:"";display:block;clear:both}
+#pkm-kanto-panel .mon-title b{font-size:11px;color:#342f31;overflow-wrap:anywhere;vertical-align:middle}
+#pkm-kanto-panel .mon-title b:after{content:" "}
+@supports (-moz-appearance:none){#pkm-kanto-panel .mon-title b{word-break:break-all}}
+#pkm-kanto-panel .mon-title .tag{display:inline-block;line-height:1.2;margin:1px 4px 1px 0;vertical-align:middle}
 #pkm-kanto-panel .tag{padding:2px 5px;border-radius:5px;background:#f3e5de;color:#886057;font-size:8px;white-space:nowrap}
 #pkm-kanto-panel .tag.lead{background:#fbe2a8;color:#805916}
 #pkm-kanto-panel .tag.follow{background:#d9efe7;color:#34785f}
@@ -2578,7 +2584,7 @@ html.pkm-kanto-native-fullscreen #pkm-kanto-modal>.bar,html.pkm-kanto-pseudo-ful
 #pkm-kanto-panel .hp-bar i.mid{background:#e4ae4c}
 #pkm-kanto-panel .hp-bar i.low{background:#dc5c61}
 #pkm-kanto-panel .hp-text{font-size:8px;color:#817a77;white-space:nowrap}
-#pkm-kanto-panel .status-line{margin-top:3px;color:#b85657;font-size:8px;min-height:10px}
+#pkm-kanto-panel .status-line{margin-top:3px;color:#b85657;font-size:8px;min-height:10px;overflow-wrap:anywhere}
 #pkm-kanto-panel .slot-menu{position:absolute;right:6px;top:5px;display:flex;gap:3px}
 #pkm-kanto-panel .tiny-action{border:1px solid #e9d6d3;border-radius:6px;background:#fff9f6;color:#9f3340;font-size:8px;padding:4px 5px;box-shadow:none}
 #pkm-kanto-panel .tiny-action:hover{background:#f8e6e4}
@@ -2589,7 +2595,8 @@ html.pkm-kanto-native-fullscreen #pkm-kanto-modal>.bar,html.pkm-kanto-pseudo-ful
 #pkm-kanto-panel .box-cell:hover{border-color:#d97880;background:#fff}
 #pkm-kanto-panel .box-cell.selected{border:2px solid #cf3548;background:#fff4f2}
 #pkm-kanto-panel .box-cell.empty{background:#f0eae4;opacity:.67;cursor:default}
-#pkm-kanto-panel .box-cell img{width:78%;height:78%;object-fit:contain;image-rendering:auto}
+#pkm-kanto-panel .box-cell img{position:absolute;left:11%;top:11%;width:78%;height:78%;max-width:none;max-height:none;margin:0;object-fit:contain;image-rendering:auto}
+@supports not (aspect-ratio:1/1){#pkm-kanto-panel .box-cell{min-height:50px}}
 #pkm-kanto-panel .box-cell small{position:absolute;right:4px;bottom:3px;font-size:8px;color:#817672}
 #pkm-kanto-panel .box-follow{position:absolute;top:2px;left:3px;font-size:7px;color:#34785f;background:#d9efe7;border-radius:5px;padding:0 3px}
 #pkm-kanto-panel .pages{display:flex;align-items:center;justify-content:center;gap:11px;margin:10px 0 2px;color:#776d69;font-size:9px;flex-wrap:wrap}
@@ -2697,6 +2704,7 @@ html.pkm-kanto-native-fullscreen #pkm-kanto-modal>.bar,html.pkm-kanto-pseudo-ful
  #pkm-kanto-panel .slot-card img{width:42px;height:42px}
  #pkm-kanto-panel .slot-menu{right:4px;top:4px}
  #pkm-kanto-panel .tiny-action{font-size:7px;padding:3px 4px}
+ #pkm-kanto-panel .mon-title:before{width:30px;height:13px}
  #pkm-kanto-panel .detail-pane{padding:9px 10px 13px;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
  #pkm-kanto-panel .detail-hero>img{width:52px;height:52px}
  #pkm-kanto-panel .detail-name b{font-size:13px}
@@ -2716,6 +2724,8 @@ html.pkm-kanto-native-fullscreen #pkm-kanto-modal>.bar,html.pkm-kanto-pseudo-ful
 #pkm-kanto-panel.pkm-panel-compact .pb-right,#pkm-kanto-panel.pkm-panel-compact .pb-right.show{display:block!important;position:relative!important;inset:auto!important;width:auto!important;min-width:0!important;min-height:0!important;z-index:auto!important;box-shadow:none!important}
 #pkm-kanto-panel.pkm-panel-compact .party-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
 #pkm-kanto-panel.pkm-panel-compact .storage-grid{grid-template-columns:repeat(6,minmax(0,1fr))!important;grid-auto-rows:minmax(50px,1fr)}
+#pkm-kanto-panel .storage-grid,#pkm-kanto-panel.pkm-panel-compact .storage-grid{grid-auto-rows:max-content!important}
+#pkm-kanto-panel.pkm-panel-compact .storage-grid{grid-template-columns:repeat(auto-fill,minmax(min(60px,calc((100% - 20px)/6 - .5px)),1fr))!important}
 #pkm-kanto-panel.pkm-panel-compact .dt-back{display:block!important}
 
 /* Mobile move-learning dialogs: fixed center within the dynamic viewport; scroll inside the card if needed. */
