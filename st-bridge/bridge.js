@@ -8454,7 +8454,9 @@ function entryStatus(sess, extra = {}) {
   let format = '', rule = '', team = '', added = [];
   try {
     if (sess.cfg) {
-      const { comp, fmt: f } = battleCfg(sess.cfg, playerEntries(readPkm()).length); format = f.label; rule = f.rule || '';
+      const ro = rentalOptions(sess.cfg);
+      const { comp, fmt: f } = battleCfg(sess.cfg, ro ? ro.count : playerEntries(readPkm()).length); format = f.label; rule = f.rule || '';
+      if (ro) { format = `${ro.label} · ${format}`; rule = `${rule}${rule ? '；' : ''}${ro.label}：开战时由对战系统从关都151只中随机抽取${ro.count}只（与考官同级），不使用你的队伍，赛后不写回`; }
       if (comp.added.length) { added = comp.added; team = `${teamText(sess.cfg.team)} ＋ ${comp.added.join('、')}（${comp.who}现在带着的，按原作进度补上）`; }
     }
   } catch (e) { LOG('入口卡片赛制计算失败', e); }
@@ -8637,9 +8639,103 @@ async function snapshotNpcTier(cfg,read=null){
  return {...snapshot,warnings:[...(snapshot.warnings||[]),...warnings]};
 }
 /* @npc-tier-end */
+/* @rental-begin 考场借用队伍（rental-loan-v1；tests/rental-loan.test.mjs 直接执行这一段）
+ * 检定考等场合：{{user}} 不用自己的队伍，由对战系统从考场名单随机抽取借用宝可梦。
+ *   抽取范围：关都图鉴 #001–#151，排除菊石兽、多刺菊石兽、化石盔、镰刀盔、化石翼龙、迷你龙、哈克龙、快龙、
+ *   火焰鸟、闪电鸟、急冻鸟、超梦、梦幻；也不会抽到在该等级还不可能出现的进化形态（例如 Lv28 的妙蛙花）。
+ *   等级 = 考官同位置宝可梦的等级（考官只数不足时取考官最高等级）；招式按该等级的升级招式挑选。
+ *   按“玩家 + 对战 key”固定：重开同一场抽到的仍是同一组，不能靠重开刷签。
+ *   借用宝可梦不写回 {{user}} 的队伍：体力、状态、PP、持有物、经验、努力值、亲密值都不变；赛后归还考场，不入队。
+ * 开启：对战块写 "rental":true（或 {"count":3,"exclude":[...],"level":30}）；EP055 检定考的考官对战自动开启，
+ *   写 "rental":false 可关闭。 */
+const RENTAL_BUILD='rental-loan-v1';
+const RENTAL_SLOT_BASE=100; // 借用位编号从 100 起，绝不与真实队伍格位（0–5）重合
+const RENTAL_KANTO={bulbasaur:"草/毒",ivysaur:"草/毒",venusaur:"草/毒",charmander:"火",charmeleon:"火",charizard:"火/飞行",squirtle:"水",wartortle:"水",blastoise:"水",caterpie:"虫",metapod:"虫",butterfree:"虫/飞行",weedle:"虫/毒",kakuna:"虫/毒",beedrill:"虫/毒",pidgey:"一般/飞行",pidgeotto:"一般/飞行",pidgeot:"一般/飞行",rattata:"一般",raticate:"一般",spearow:"一般/飞行",fearow:"一般/飞行",ekans:"毒",arbok:"毒",pikachu:"电",raichu:"电",sandshrew:"地面",sandslash:"地面",nidoranf:"毒",nidorina:"毒",nidoqueen:"毒/地面",nidoranm:"毒",nidorino:"毒",nidoking:"毒/地面",clefairy:"妖精",clefable:"妖精",vulpix:"火",ninetales:"火",jigglypuff:"一般/妖精",wigglytuff:"一般/妖精",zubat:"毒/飞行",golbat:"毒/飞行",oddish:"草/毒",gloom:"草/毒",vileplume:"草/毒",paras:"虫/草",parasect:"虫/草",venonat:"虫/毒",venomoth:"虫/毒",diglett:"地面",dugtrio:"地面",meowth:"一般",persian:"一般",psyduck:"水",golduck:"水",mankey:"格斗",primeape:"格斗",growlithe:"火",arcanine:"火",poliwag:"水",poliwhirl:"水",poliwrath:"水/格斗",abra:"超能力",kadabra:"超能力",alakazam:"超能力",machop:"格斗",machoke:"格斗",machamp:"格斗",bellsprout:"草/毒",weepinbell:"草/毒",victreebel:"草/毒",tentacool:"水/毒",tentacruel:"水/毒",geodude:"岩石/地面",graveler:"岩石/地面",golem:"岩石/地面",ponyta:"火",rapidash:"火",slowpoke:"水/超能力",slowbro:"水/超能力",magnemite:"电/钢",magneton:"电/钢",farfetchd:"一般/飞行",doduo:"一般/飞行",dodrio:"一般/飞行",seel:"水",dewgong:"水/冰",grimer:"毒",muk:"毒",shellder:"水",cloyster:"水/冰",gastly:"幽灵/毒",haunter:"幽灵/毒",gengar:"幽灵/毒",onix:"岩石/地面",drowzee:"超能力",hypno:"超能力",krabby:"水",kingler:"水",voltorb:"电",electrode:"电",exeggcute:"草/超能力",exeggutor:"草/超能力",cubone:"地面",marowak:"地面",hitmonlee:"格斗",hitmonchan:"格斗",lickitung:"一般",koffing:"毒",weezing:"毒",rhyhorn:"地面/岩石",rhydon:"地面/岩石",chansey:"一般",tangela:"草",kangaskhan:"一般",horsea:"水",seadra:"水",goldeen:"水",seaking:"水",staryu:"水",starmie:"水/超能力",mrmime:"超能力/妖精",scyther:"虫/飞行",jynx:"冰/超能力",electabuzz:"电",magmar:"火",pinsir:"虫",tauros:"一般",magikarp:"水",gyarados:"水/飞行",lapras:"水/冰",ditto:"一般",eevee:"一般",vaporeon:"水",jolteon:"电",flareon:"火",porygon:"一般",omanyte:"岩石/水",omastar:"岩石/水",kabuto:"岩石/水",kabutops:"岩石/水",aerodactyl:"岩石/飞行",snorlax:"一般",articuno:"冰/飞行",zapdos:"电/飞行",moltres:"火/飞行",dratini:"龙",dragonair:"龙",dragonite:"龙/飞行",mewtwo:"超能力",mew:"超能力"};
+const RENTAL_EXCLUDE_DEFAULT=['omanyte','omastar','kabuto','kabutops','aerodactyl','dratini','dragonair','dragonite','moltres','zapdos','articuno','mewtwo','mew'];
+const RENTAL_JUNK=new Set(['splash','celebrate','holdhands','happyhour','teleport','struggle','lastresort','focuspunch','dreameater','snore','sleeptalk','belch','synchronoise','spitup','swallow']);
+const RENTAL_STATUS_GOOD=new Set(['swordsdance','nastyplot','calmmind','bulkup','dragondance','agility','rockpolish','shellsmash','quiverdance','coil','growth','workup','irondefense','amnesia','acidarmor','barrier','cosmicpower','thunderwave','glare','stunspore','willowisp','toxic','poisonpowder','hypnosis','sleeppowder','spore','sing','lovelykiss','grasswhistle','yawn','confuseray','supersonic','swagger','leechseed','recover','softboiled','milkdrink','rest','roost','synthesis','moonlight','morningsun','slackoff','protect','detect','substitute','reflect','lightscreen','haze','smokescreen','minimize','doubleteam','screech','charm','featherdance','taunt','encore','disable','raindance','sunnyday','sandstorm','hail','snowscape','aquaring','ingrain','spikes','stealthrock','toxicspikes','curse','bellydrum','tailglow','cottonguard','nobleroar','partingshot','transform']);
+const RENTAL_STATUS_WEAK=new Set(['growl','tailwhip','leer','harden','withdraw','defensecurl','focusenergy','magiccoat','mimic','conversion','conversion2','lockon','mindreader','foresight','odorsleuth','recycle','kinesis','sandattack','flash','stringshot','sweetscent','tickle','lunge','howl','meditate','sharpen','helpinghand','followme','afteryou','allyswitch','copycat','mefirst','assist','metronome','safeguard','mist','bide','skillswap','roleplay','gastroacid','worryseed','teeterdance','camouflage','refresh','wish','healbell','aromatherapy','batonpass','stuffcheeks','teatime','magicpowder','soak','reflecttype','bestow','trick','switcheroo','covet','sketch']);
+const RENTAL_RISKY=new Set(['selfdestruct','explosion','mistyexplosion','memento','finalgambit','healingwish','lunardance','destinybond','perishsong']);
+function rentalOptions(cfg){
+  if(!cfg||typeof cfg!=='object'||String(cfg.type||'').toLowerCase()==='wild')return null;
+  const raw=cfg.rental??cfg.loan??cfg.rentalTeam??cfg.rules?.rental??cfg.rules?.loan;
+  if(raw===false||raw===0||/^(?:off|false|no|none|否|关|不)$/i.test(String(raw??'').trim())&&raw!=null)return null;
+  const text=[cfg.opponent,cfg.title,cfg.rule,cfg.rules?.text,cfg.rules?.rule,cfg.intro,cfg.id].filter(v=>typeof v==='string').join(' ');
+  const ev=String(cfg.event||'').toUpperCase()+' '+String(cfg.id||'').toUpperCase();
+  const examAuto=/(?:^|[^0-9])EP055(?:$|[^0-9])/.test(ev)&&/考官|检定|考场|考试|借用|租借|随机/.test(text);
+  const on=raw===true||raw===1||(typeof raw==='string'&&/^(?:on|true|yes|random|exam|是|开)$|借用|租借|考场|随机/i.test(raw.trim()))||(raw&&typeof raw==='object'&&!Array.isArray(raw))||(raw==null&&examAuto);
+  if(!on)return null;
+  const o=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+  const team=Array.isArray(cfg.team)?cfg.team:[];
+  let count=Math.floor(Number(o.count??o.size??o.n));
+  if(!(count>=1&&count<=6)){let f=null;for(const v of [cfg.teamSize,cfg.rules?.teamSize,cfg.format,cfg.rules?.format]){f=parseFormat(v);if(f)break;}count=f?f.p:Math.max(1,Math.min(6,team.length||3));}
+  const exclude=new Set(RENTAL_EXCLUDE_DEFAULT);
+  for(const x of (Array.isArray(o.exclude)?o.exclude:[])){const id=speciesId(x);if(id)exclude.add(id);}
+  const fixed=Math.floor(Number(o.level??o.lv));
+  return {count,exclude,level:fixed>=1&&fixed<=100?fixed:null,label:typeof o.label==='string'&&o.label.trim()?o.label.trim().slice(0,20):'考场借用'};
+}
+function rentalLevels(cfg,opt){
+  const lv=t=>Math.max(1,Math.min(100,Math.floor(Number(typeof t==='object'&&t?(t.level??t.lv):5))||5));
+  const team=(Array.isArray(cfg?.team)?cfg.team:[]).map(lv),top=team.length?Math.max(...team):30;
+  return Array.from({length:opt.count},(_,i)=>opt.level||(i<team.length?team[i]:top));
+}
+function rentalMoves(sid,level){
+  const book=LEVEL_UP_LEARNSETS?.learnsets?.[sid];if(!Array.isArray(book))return [];
+  const seen=new Map();
+  for(const junk of [false,true]){for(const r of book){const lv=Number(r?.level)||0,id=String(r?.move||'');if(!id||lv>level||(!junk&&RENTAL_JUNK.has(id)))continue;if(!seen.has(id)||seen.get(id)<lv)seen.set(id,lv);}if(seen.size)break;}
+  const known=[...seen.entries()].map(([id,lv])=>({id,lv}));
+  const data=MOVE_CARD_DATA||null;
+  if(!data)return known.sort((a,b)=>b.lv-a.lv).slice(0,4).map(x=>x.id).reverse();
+  const types=String(RENTAL_KANTO[sid]||'').split('/');
+  const bs=STATS?.s?.[sid]||null,physBias=bs?(bs[1]>=bs[3]?1.1:0.9):1;
+  const info=id=>{const d=data[id];return d?{type:d[0],cat:d[1],pow:Number(d[2])||0,acc:Number(d[3])||100}:null;};
+  const atk=[],sta=[];
+  for(const k of known){const d=info(k.id);if(!d)continue;
+    if(d.cat==='变化'){sta.push({...k,d});continue;}
+    let p=d.pow>1?d.pow:60;p=Math.min(p,150);
+    let s=p*(types.includes(d.type)?1.5:1)*Math.min(100,d.acc||100)/100*(d.cat==='物理'?physBias:2-physBias);
+    if(RENTAL_RISKY.has(k.id))s*=0.25;
+    atk.push({...k,d,s:s+k.lv*0.2});}
+  atk.sort((a,b)=>b.s-a.s||b.lv-a.lv);
+  const pick=[],used=new Set();
+  // 先保证一个本系招式（只要它不比最强招式差太多），再按威力、属性互补挑。
+  const stab=atk.find(m=>types.includes(m.d.type));if(stab&&atk.length&&stab.s>=atk[0].s*0.5){pick.push(stab);used.add(stab.d.type);}
+  for(const m of atk){if(pick.length>=3)break;if(pick.includes(m))continue;if(used.has(m.d.type)&&atk.some(o=>!pick.includes(o)&&o!==m&&!used.has(o.d.type)&&o.s>=m.s*0.6))continue;pick.push(m);used.add(m.d.type);}
+  const sv=m=>RENTAL_STATUS_GOOD.has(m.id)?2:RENTAL_STATUS_WEAK.has(m.id)?0.3:1;
+  const status=sta.filter(m=>!RENTAL_RISKY.has(m.id)).sort((a,b)=>sv(b)-sv(a)||b.lv-a.lv);
+  if(status.length)pick.push(status[0]);
+  for(const m of [...atk,...status])if(pick.length<4&&!pick.includes(m))pick.push(m);
+  return pick.slice(0,4).map(m=>m.id);
+}
+function rentalEntries(spec,pkm,cfg,opt){
+  const levels=rentalLevels(cfg,opt),seed=[RENTAL_BUILD,pkm?.player?.id||pkm?.player?.name||'',String(spec?.key||cfg?.id||''),opt.count].join('#');
+  const draw=rng(hash(seed)),chosen=[];
+  return levels.map((level,i)=>{
+    let pool=Object.keys(RENTAL_KANTO).filter(id=>!opt.exclude.has(id)&&!chosen.includes(id)&&wildLevelFloor(id)<=level&&rentalUsable(id,level));
+    if(!pool.length)pool=Object.keys(RENTAL_KANTO).filter(id=>!opt.exclude.has(id)&&!chosen.includes(id));
+    const sid=pool[Math.floor(draw()*pool.length)];chosen.push(sid);
+    const r=rng(hash(seed+'#'+i+'#'+sid));
+    const e={species:zhSpecies(sid)||sid,level,moves:rentalMoves(sid,level).map(id=>OFFICIAL_NAMES.name('moves',id)||id),hostSlot:RENTAL_SLOT_BASE+i,happiness:70};
+    e.ability=selectSpeciesAbility(e.species,null,r);
+    e.ivs=rollIvs(null,r);e.nature=rollNature(r);
+    e.gender=PKMGender.roll(sid,rng(hash(seed+'#gender#'+i)));
+    return e;
+  });
+}
+// 考场只发能正常对战的宝可梦：该等级一个攻击招式都没有的（如只会瞬间移动的凯西、只会跃起的鲤鱼王）不进抽签名单；百变怪靠变身照常可用。
+const RENTAL_USABLE=new Map();
+function rentalUsable(sid,level){
+  if(!MOVE_CARD_DATA||!LEVEL_UP_LEARNSETS?.learnsets?.[sid])return true;
+  const k=sid+'#'+level;if(RENTAL_USABLE.has(k))return RENTAL_USABLE.get(k);
+  const ok=rentalMoves(sid,level).some(id=>id==='transform'||(MOVE_CARD_DATA[id]&&MOVE_CARD_DATA[id][1]!=='变化'));
+  RENTAL_USABLE.set(k,ok);return ok;
+}
+const rentalText=list=>(list||[]).map(e=>`${e.species} Lv${e.level}`).join('、');
+/* @rental-end */
 function engineConfig(spec, pkm, tag) {
   const cfg = spec.cfg || {};
-  const entries = playerEntries(pkm, { includeFainted: true });
+  const rental = rentalOptions(cfg);
+  const entries = rental ? rentalEntries(spec, pkm, cfg, rental) : playerEntries(pkm, { includeFainted: true });
   const fmt = battleFormat(cfg, entries.filter(e => e.hp !== 0).length, { full: !!spec.full }), type = fmt.type;
   const modeHints = [cfg.battleMode, cfg.battleFormat, cfg.mode, cfg.formatType, cfg.format, cfg.rules?.battleMode, cfg.rules?.battleFormat, cfg.rules?.formatMode, cfg.rules?.format, cfg.rules?.mode].filter(Boolean).map(v => String(v).trim().toLowerCase());
   const explicitDouble = cfg.double === true || cfg.doubles === true || cfg.rules?.double === true || cfg.rules?.doubles === true || modeHints.some(v => /^(double|doubles|doublebattle|double-battle|双打)$/.test(v));
@@ -8703,11 +8799,11 @@ function engineConfig(spec, pkm, tag) {
   const out = { rules, aiContext, aiProfile:resolveTrainerAI({...cfg,type,opponent:cfg.opponent||tx.opp,npcTier:spec.npcTier},pkm),
     encounter: { type: fmt.wild ? 'wild' : 'trainer' }, difficulty: cfg.difficulty || K.DIFFICULTY_BY_TYPE[type] || 'normal',
     p1: { entrants: [{ name: 'host-player', party }] }, p2: { entrants: [{ name: 'host-enemy', party: enemy }] },
-    host: { tag, identityKey:String(spec.key||cfg.id||tag), balls, battleItems:battleItemStock(pkm), intro: `${tx.intro}${doubleMode ? ' 双打规则：双方各2只同时出场。' : ''}`, captureContext }, ui: spec.ui || null };
+    host: { tag, identityKey:String(spec.key||cfg.id||tag), balls, battleItems:rental?{}:battleItemStock(pkm), intro: `${rental?`【${rental.label}】本场使用考场随机分配的宝可梦：${rentalText(party)}（自己的宝可梦已交考场保管，不参战；背包道具不可使用）。`:''}${tx.intro}${doubleMode ? ' 双打规则：双方各2只同时出场。' : ''}`, captureContext }, ui: spec.ui || null };
   // Normalize legacy Chinese/string environments and structured weather+terrain.
   const env = globalThis.PKMFieldEnvironment.environment(cfg.environment);
   if (env.weather || env.terrain) out.environment = env;
-  return { engine: out, balls, type, fmt, genderCorrections };
+  return { engine: out, balls, type, fmt, genderCorrections, rental: rental ? { label: rental.label, team: party.map(e => ({ species: e.species, level: e.level, moves: (e.moves||[]).map(m => OFFICIAL_NAMES.name('moves', moveIdOf(m)) || m), hostSlot: e.hostSlot })) } : null };
 }
 /* @format-end */
 /* @roster-begin（tests/npc-roster.test.mjs 直接执行这一段）
@@ -8818,13 +8914,13 @@ function openBattle(spec) {
   const pkm = readPkm();
   const sess = spec.sess || null;
   if (!spec.cfg || !Array.isArray(spec.cfg.team) || !spec.cfg.team.length) { toast('对战块里没有对手宝可梦（team）', 'warning'); if (sess) { sess.error = '对战块缺少 team'; entryStatus(sess); } return; }
-  const entries = playerEntries(pkm);
-  if (!entries.length) {
+  const entries = playerEntries(pkm), rentalOpt = rentalOptions(spec.cfg);
+  if (!entries.length && !rentalOpt) {
     const msg = pkm.party.slots.some(hasMon) ? '队伍里的宝可梦都失去了战斗能力，先去宝可梦中心治疗吧。' : '你还没有宝可梦，不能对战。';
     toast(msg, 'warning'); if (sess) { sess.error = msg; entryStatus(sess); } return;
   }
   // v1.3.9：和小智 / 小霞 / 小刚对战时，对战块漏写的伙伴宝可梦按原作进度补上
-  const { cfg, comp, fmt } = battleCfg(spec.cfg, entries.length, { full: !!spec.full });
+  const { cfg, comp, fmt } = battleCfg(spec.cfg, rentalOpt ? rentalOpt.count : entries.length, { full: !!spec.full });
   ensureHostStyle();
   const el = PD.createElement('div'); el.id = 'pkm-kanto-modal'; el.className = 'pkb';
   const title = cfg.title || `${K.TYPE_LABEL[fmt.type] || '对战'}${cfg.opponent ? ' · ' + cfg.opponent : ''}`;
@@ -9043,16 +9139,20 @@ async function launchBattle(m) {
   if(modal!==m||destroyed)return;
   const npcTier=await snapshotNpcTier(m.cfg,bookRead);
   if(modal!==m||destroyed)return;
+  // rental-loan-v1：借用队伍按等级招式表与招式卡数据配招；数据未就绪时最多等 4 秒，仍缺就交给对战网页按升级招式补齐。
+  if(rentalOptions(m.cfg)){await Promise.race([Promise.all([LEVEL_UP_LEARNSET_READY,loadMoveCardData()]),new Promise(r=>setTimeout(r,4000))]);if(modal!==m||destroyed)return;}
   const pkm = readPkm();
   const tag = uid();
-  const { engine, balls, type, fmt, genderCorrections } = engineConfig({ ...m.spec, cfg: m.cfg, npcTier }, pkm, tag);
+  const { engine, balls, type, fmt, genderCorrections, rental } = engineConfig({ ...m.spec, cfg: m.cfg, npcTier }, pkm, tag);
   if(rosterNote&&engine.host)engine.host.intro=(rosterNote+' '+String(engine.host.intro||'')).trim();
   if(genderCorrections?.length)toast('对战配置中的性别不符合物种或无法识别，已在新遭遇中校正：'+genderCorrections.join('；'),'warning');
+  if(rental)LOG('考场借用队伍：'+rental.team.map(e=>`${e.species} Lv${e.level}（${e.moves.join('/')}）`).join('；'));
   if (!engine.p1.entrants[0].party.length) { toast('队伍里的宝可梦都失去了战斗能力，先去宝可梦中心治疗吧。', 'warning'); closeBattle(true); return; }
-  const heldSnapshots=Object.fromEntries(engine.p1.entrants[0].party.map(e=>[e.hostSlot,PKMHeldSync.snapshot(pkm.party.slots[e.hostSlot],e,heldItemId)]));
+  // 借用队伍不对应任何真实格位：不取持有物/招式快照，结算时也不写回。
+  const heldSnapshots=rental?{}:Object.fromEntries(engine.p1.entrants[0].party.map(e=>[e.hostSlot,PKMHeldSync.snapshot(pkm.party.slots[e.hostSlot],e,heldItemId)]));
   const partyUids=pkm.party.slots.map(s=>hasMon(s)?String(s.uid||''):null);
-  const moveSnapshots=Object.fromEntries(engine.p1.entrants[0].party.map(e=>[e.hostSlot,clone(pkm.party.slots[e.hostSlot].moves)]));
-  Object.assign(m, { tag, engine, balls, heldSnapshots, partyUids, moveSnapshots, battleItems:engine.host?.battleItems||{}, type, fmt });
+  const moveSnapshots=rental?{}:Object.fromEntries(engine.p1.entrants[0].party.map(e=>[e.hostSlot,clone(pkm.party.slots[e.hostSlot].moves)]));
+  Object.assign(m, { tag, engine, balls, heldSnapshots, partyUids, moveSnapshots, battleItems:engine.host?.battleItems||{}, type, fmt, rental: rental || null });
   const stage = m.el.querySelector('.stage');
   const frame = PD.createElement('iframe');
   frame.setAttribute('allow', 'autoplay; fullscreen'); frame.setAttribute('allowfullscreen', ''); frame.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
@@ -9119,7 +9219,7 @@ function onEngineMessage(d) {
       setBar(saved+(notice?' 注意：'+notice:''));
       const xp=(r.experience||[]).map(x=>`${x.name} +${x.exp}（${x.share||'出场'}）${x.to>x.from?` Lv${x.from}→${x.to}`:''}`).join('；');
       const ev=(r.effort||[]).map(x=>`${x.name} ${x.changes.map(c=>`${K.STAT_ZH[c.stat]}+${c.gain}`).join('、')}`).join('；');
-      setSettlementNotice(m,[`${r.outcomeZh}：结果已保存。`,xp?'经验：'+xp:'',ev?'努力值：'+ev:'',r.evolutionBalls?`脱壳忍者进化额外消耗：精灵球×${r.evolutionBalls}`:'',notice?'注意：'+notice:'',r.batched?'返回后可在附近列表结束刷级并回剧情。':'返回后可发送结果继续剧情。'].filter(Boolean).join('\n'),!!notice);
+      setSettlementNotice(m,[`${r.outcomeZh}：结果已保存。`,r.rental?'考场借用：只记录胜负与图鉴，借用的宝可梦已归还，你的队伍没有变化。':'',xp?'经验：'+xp:'',ev?'努力值：'+ev:'',r.evolutionBalls?`脱壳忍者进化额外消耗：精灵球×${r.evolutionBalls}`:'',notice?'注意：'+notice:'',r.batched?'返回后可在附近列表结束刷级并回剧情。':'返回后可发送结果继续剧情。'].filter(Boolean).join('\n'),!!notice);
       if(notice)toast(notice,'warning');
       postBattleRewards(m,r);
       const b = m.el.querySelector('[data-op=close]'); if (b) b.textContent = '返回剧情 ›';
@@ -9131,7 +9231,7 @@ function onEngineMessage(d) {
 function postBattleRewards(m,r){try{const view={version:'settle-v3',saved:true,
  experience:(r.experience||[]).map(x=>({name:x.name,exp:x.exp,from:x.from,to:x.to,entered:!!x.entered,share:x.share,evolutions:(x.evolutions||[]).map(e=>e.to||e.species||e.name).filter(Boolean),learned:(x.learnedMoves||[]).slice(),pending:(x.pendingMoves||[]).slice(),...(x.view||{})})),
  effort:(r.effort||[]).map(x=>({name:x.name,changes:x.changes,total:x.total,...(x.view||{})})),
- prize:r.prize?.amount||0,warnings:(r.warnings||[]).slice()};
+ prize:r.prize?.amount||0,warnings:[...(r.warnings||[]),...(r.rental?['考场借用的宝可梦：不获得经验值、努力值与奖金，赛后归还考场；你自己的队伍没有任何变化。']:[])]};
  m.frame?.contentWindow?.postMessage({type:'PKM_BATTLE_REWARDS',hostTag:m.tag,payload:view},'*');}catch(e){LOG('结算回传失败',e);}}
 const OUTCOME_ZH = { victory: '胜利', defeat: '败北', captured: '收服成功', escaped:'逃跑成功', draw: '平局/中止' };
 const ESCAPE_REASON_ZH = { wildFled: '野生宝可梦逃走', forceSwitch: '野生宝可梦被赶走', blownAway: '被赶出战斗' };
@@ -9537,7 +9637,10 @@ async function applyResult(m, payload) {
       throw new Error('收服结果与开战时确定的物种或性别不一致，本场未结算，请重新对战。');
   }
   const won=earnsBattleRewards(outcome,m.type);
-  if(won)await Promise.all([LEVEL_UP_LEARNSET_READY,EFFORT_YIELDS_READY]);
+  // rental-loan-v1：借用队伍只记录胜负、图鉴与战绩；不碰 {{user}} 队伍的任何字段。
+  const rental=m.rental&&Array.isArray(m.rental.team)?m.rental:null;
+  if(rental&&(payload.playerTeam||[]).some(p=>!rental.team.some(e=>e.hostSlot===p.hostSlot)))throw new Error('借用队伍的结算名单与开战时不一致，本场未结算。');
+  if(won&&!rental)await Promise.all([LEVEL_UP_LEARNSET_READY,EFFORT_YIELDS_READY]);
   const cfg = m.cfg, cfgTeam = Array.isArray(cfg.team) ? cfg.team : [];
   const fmt = m.fmt || battleFormat(cfg, (payload.playerTeam || []).length);
   const pN = (payload.playerTeam || []).length, eN = (payload.enemyTeam || []).length;
@@ -9549,10 +9652,10 @@ async function applyResult(m, payload) {
   const result = await writePkm(pkm => {
     summaryParts = []; bondNotes.length = 0; honorNotes.length=0; prizeAward = null; placed = null; capturedName = null; capturedGender = null; gymBadgeAward = null; capturedDetail = null; xpGains=[]; evGains=[]; rewardWarnings=[]; evolutionBalls=0; captureInitPath=''; // writePkm 可能重算
     const currentIds=pkm.party.slots.map(s=>hasMon(s)?String(s.uid||''):null);
-    if(!Array.isArray(m.partyUids)||m.partyUids.some((id,i)=>id!==currentIds[i]))
+    if(!rental&&(!Array.isArray(m.partyUids)||m.partyUids.some((id,i)=>id!==currentIds[i])))
       throw new Error('战斗期间队伍位置发生变化，为避免把体力、经验或道具写给错误伙伴，本场结果未结算；请恢复原队伍后重新对战。');
     // 1) 我方体力 / 异常状态
-    for (const p of payload.playerTeam || []) {
+    for (const p of rental ? [] : (payload.playerTeam || [])) {
       const s = pkm.party.slots[p.hostSlot], start=m.heldSnapshots?.[p.hostSlot];
       if (!hasMon(s)||!start?.uid||String(s.uid||'')!==start.uid) { LOG('战斗期间队伍位置变化，跳过该位置的HP/PP/道具写回',p.hostSlot); continue; }
       if(p.fainted===true)s.hp=0;else if(p.hp!=null&&Number.isFinite(Number(p.hp)))s.hp=Math.max(0,Number(p.hp));
@@ -9576,11 +9679,11 @@ async function applyResult(m, payload) {
       if (used > 0) { const left = Math.max(0, (Number(pkm.player.bag[zh]) || 0) - used); if (left > 0) pkm.player.bag[zh] = left; else delete pkm.player.bag[zh]; }
     }
     for(const [zh,id] of Object.entries(TRAINER_ITEM_ZH_TO_ID)){const used=PKMHeldSync.consumedStock(m.battleItems,payload.itemStock,id);if(used>0){const left=Math.max(0,(Number(pkm.player.bag[zh])||0)-used);if(left>0)pkm.player.bag[zh]=left;else delete pkm.player.bag[zh];}}
-    if(won){bondNotes.push(...awardBattleParticipantsFriendship(pkm,payload,1,'胜利出战',true));rememberFriendshipBattleParticipants(pkm,payload);}
+    if(won&&!rental){bondNotes.push(...awardBattleParticipantsFriendship(pkm,payload,1,'胜利出战',true));rememberFriendshipBattleParticipants(pkm,payload);}
     // 1.5) 野外胜利或成功收服：出场者全额，其余队员半额。先奖励开战时的队伍，再把新伙伴入队。
     // Special early-ending gym bouts can have a conscious opponent; do not award that mon's yield.
     const rewardPayload=fmt.firstFaintLoses?{...payload,enemyTeam:(payload.enemyTeam||[]).filter(e=>e.fainted===true||(e.hp!=null&&e.hp!==''&&Number.isFinite(Number(e.hp))&&Number(e.hp)<=0))}:payload;
-    if(!fmt.firstFaintLoses||rewardPayload.enemyTeam.length){
+    if(!rental&&(!fmt.firstFaintLoses||rewardPayload.enemyTeam.length)){
       const captureReservation=outcome==='captured'&&pkm.party.slots.some(s=>!hasMon(s))?1:0;
       xpGains=awardBattleExperience(pkm,rewardPayload,outcome,m.type,(cfg.event&&cfg.event!=='自由'?cfg.event:'自由'),captureReservation);
       evGains=awardBattleEffort(pkm,rewardPayload,outcome,m.type,m.partyUids);
@@ -9611,12 +9714,13 @@ async function applyResult(m, payload) {
       if (mon.shiny) pkm.dex.shiny[mon.species] = [eventId, placeText(pkm), dateText(pkm), true];
     } else if (cfgTeam[0]?.shiny && m.type === 'wild') { const n = zhSpecies(payload.enemyTeam?.[0]?.baseSpecies) || cfgTeam[0].species; if (!pkm.dex.shiny[n]) pkm.dex.shiny[n] = [eventId, placeText(pkm), dateText(pkm), false]; }
     // 首次赢得对应道馆徽章：徽章与 1000 声望同一事务写入，重赛不会重复发放。
-    gymBadgeAward=grantGymBadgeReward(pkm,cfg,m.type,outcome);if(gymBadgeAward){summaryParts.push(`获得${gymBadgeAward}，声望+1000`);honorNotes.push(...awardBattleParticipantsFriendship(pkm,payload,3,`${gymBadgeAward}徽章`));}
+    gymBadgeAward=rental?null:grantGymBadgeReward(pkm,cfg,m.type,outcome);if(gymBadgeAward){summaryParts.push(`获得${gymBadgeAward}，声望+1000`);honorNotes.push(...awardBattleParticipantsFriendship(pkm,payload,3,`${gymBadgeAward}徽章`));}
     // 对战奖金（{{user}} 特权）：与胜负、徽章同一事务写入金钱。
-    prizeAward=awardBattlePrize(pkm,cfg,m.type,outcome,payload,gymBadgeAward);if(prizeAward)summaryParts.push(`对手支付奖金 ${prizeAward.amount} 元`);
+    prizeAward=rental?null:awardBattlePrize(pkm,cfg,m.type,outcome,payload,gymBadgeAward);if(prizeAward)summaryParts.push(`对手支付奖金 ${prizeAward.amount} 元`);
     // 5) 战绩
     pkm.battle.count += 1; if (won) pkm.battle.wins += 1;
     summaryParts.push(`${(outcome === 'escaped' && ESCAPE_REASON_ZH[payload.escapeReason]) || OUTCOME_ZH[outcome] || '结束'} · ${fmtText}${cfg.opponent ? ' · 对手：' + cfg.opponent : ''} · ${payload.turns || 0} 回合`);
+    if (rental) summaryParts.push(`${rental.label}：${rental.team.map(e=>`${e.species} Lv${e.level}`).join('、')}（考场的宝可梦，赛后已归还；未写回队伍）`);
     if (capturedName) summaryParts.push(`收服了${capturedName}（${placed}${capturedDetail ? '；' + capturedDetail : ''}）`);
     if(bondNotes.length)summaryParts.push('战斗亲密值：'+bondNotes.join('，'));if(honorNotes.length)summaryParts.push('徽章荣誉亲密值：'+honorNotes.join('，'));
     if(evGains.length)summaryParts.push('努力值：'+evGains.map(x=>`${x.name} ${x.changes.map(c=>`${K.STAT_ZH[c.stat]}+${c.gain}`).join('、')}（合计 ${x.total}/510）`).join('；'));
@@ -9643,15 +9747,15 @@ async function applyResult(m, payload) {
   const pTeam = payload.playerTeam || [], eTeam = payload.enemyTeam || [];
   const joined = new Set(pTeam.map(p => p.hostSlot));
   // 结果写入后才查看队伍：只列开战前已有的未参赛者，不能把刚收服/进化附带的新伙伴误写成“开战前濒死”。
-  const bench = pkm.party.slots.map((s, i) => (hasMon(s) && m.partyUids?.[i] && String(s.uid||'')===m.partyUids[i] && !joined.has(i) ? monName(s) + (s.status === '濒死' || s.hp === 0 ? '（濒死）' : '') : null)).filter(Boolean);
+  const bench = rental ? [] : pkm.party.slots.map((s, i) => (hasMon(s) && m.partyUids?.[i] && String(s.uid||'')===m.partyUids[i] && !joined.has(i) ? monName(s) + (s.status === '濒死' || s.hp === 0 ? '（濒死）' : '') : null)).filter(Boolean);
   const verdict = verdictText(outcome, fmt, pTeam, eTeam, payload.escapeReason || null);
   const res = {
     id: cfg.id || null, event: cfg.event || '自由', type: m.type, opponent: cfg.opponent || null, outcome, turns: payload.turns || 0,
     format: fmt.wild ? '野外1只' : fmt.name, rule: fmt.rule, lineup: { player: pTeam.length, enemy: eTeam.length }, verdict, bench, autoTeam: m.comp?.added?.length ? m.comp.added : undefined,
-    player: (payload.playerTeam || []).map(p => { const s = pkm.party.slots[p.hostSlot]; return { name: s ? monName(s) : zhSpecies(p.baseSpecies), lv: p.level, hp: p.fainted ? 0 : p.hp, maxHp: p.maxHp, fainted: !!p.fainted, status: K.STATUS_TO_ZH[p.status] || null, entered: p.participated !== false }; }),
+    player: (payload.playerTeam || []).map(p => { const s = rental ? null : pkm.party.slots[p.hostSlot]; return { name: s ? monName(s) : zhSpecies(p.baseSpecies || p.species) + (rental ? '（考场借用）' : ''), lv: p.level, hp: p.fainted ? 0 : p.hp, maxHp: p.maxHp, fainted: !!p.fainted, status: K.STATUS_TO_ZH[p.status] || null, entered: p.participated !== false }; }),
     enemy: (payload.enemyTeam || []).map(p => ({ species: zhSpecies(p.baseSpecies || p.species), lv: p.level, hp: p.hp, maxHp: p.maxHp, fainted: !!p.fainted, status: K.STATUS_TO_ZH[p.status] || null })),
     capture: outcome === 'captured' && payload.capture ? { ball: K.BALL_ZH[payload.capture.ball] || '精灵球', species: capturedName, level: payload.capture.spec?.level, gender: capturedGender, placed, friendshipInit: captureInitPath || null } : null,
-    stakes: cfg.stakes || null,
+    stakes: cfg.stakes || null, rental: rental ? { label: rental.label, team: rental.team.map(e => ({ species: e.species, level: e.level, moves: e.moves })), writeBack: false } : undefined,
     badgeAward: gymBadgeAward, reputationAward: gymBadgeAward ? 1000 : 0, prize: prizeAward ? { amount: prizeAward.amount, topLevel: prizeAward.level, rate: prizeAward.rate } : null, evolutionBalls,
   };
   const used = Object.entries(K.BALL_ZH).map(([id, zh]) => { const n = PKMHeldSync.consumedStock(m.balls,payload.ballStock,id); return n > 0 ? `${zh}×${n}` : null; }).filter(Boolean);
@@ -9661,6 +9765,7 @@ async function applyResult(m, payload) {
   const human = [`【战斗结果】${(outcome === 'escaped' && ESCAPE_REASON_ZH[payload.escapeReason]) || OUTCOME_ZH[outcome] || '结束'}｜${fmt.wild ? `野外遭遇（${fmt.tag}）` : fmt.full ? `${K.BATTLE_LABEL?.[m.type] || '对战'}·两边全队（我方${res.player.length}只 vs 对方${res.enemy.length}只）` : `${K.TYPE_LABEL[m.type] || '对战'} ${fmt.name}`}｜${res.opponent || (m.type === 'wild' ? '野生宝可梦' : '对手')}｜${res.turns} 回合`,
     `判定：${verdict}。`,
     `${fmt.wild ? `我方（可轮换${res.player.length}只）` : fmt.full ? `我方（能战斗的${res.player.length}只都可轮换）` : `我方参赛（${res.player.length}只）`}：${res.player.map(p => `${p.name} Lv${p.lv} ${p.fainted ? '濒死' : `HP ${p.hp}/${p.maxHp}${p.status ? '·' + p.status : ''}`}${p.entered ? '' : '（没轮到出场）'}`).join('；')}`,
+    rental ? `${rental.label}：本场${userName()}使用的是考场随机分配的宝可梦（${rental.team.map(e=>`${e.species} Lv${e.level}：${e.moves.join('/')}`).join('；')}），不是自己的伙伴。${userName()}自己的宝可梦一直交由考场保管，没有出场，体力、状态、PP、经验、努力值、亲密值都没有变化；借用的宝可梦赛后归还考场，不会入队。续写时按“临时搭档”来写：${userName()}现场熟悉它们的招式与脾气，指挥默契不如自己的伙伴，赛后把宝可梦球交还考官。` : '',
     bench.length ? (fmt.wild || fmt.full ? `没能参战（开战前已失去战斗能力）：${bench.join('、')}` : `未参赛（这场没上场，体力不变）：${bench.join('、')}`) : '',
     `对手${fmt.wild ? '' : fmt.full ? `（${res.enemy.length}只）` : `参赛（${res.enemy.length}只）`}：${res.enemy.map(p => `${p.species} Lv${p.lv} ${outcome === 'captured' && !p.fainted ? '被收服' : p.fainted ? '濒死' : `HP ${p.hp}/${p.maxHp}`}`).join('；')}`,
     m.comp?.added?.length ? `（${m.comp.who}的${m.comp.added.join('、')}是按原作进度补进对手阵容的，续写时当作${m.comp.who}本来就带着。）` : '',
@@ -9668,7 +9773,7 @@ async function applyResult(m, payload) {
     used.length||usedTrainerItems.length ? `消耗：${[...used,...usedTrainerItems].join('、')}` : '',
     evolutionBalls ? `脱壳忍者进化额外消耗：精灵球×${evolutionBalls}（脚本已扣除）。` : '',
     gymBadgeAward ? `道馆奖励（脚本已写入）：获得${gymBadgeAward}，声望 +1000；当前声望 ${readPkm().player.reputation}。` : '',
-    prizeAward ? `奖金（脚本已写入）：对手付给${userName()} ${prizeAward.amount} 元（对手最高 Lv${prizeAward.level}×${prizeAward.rate}）；当前金钱 ${readPkm().player.money} 元。这是对战后的寻常惯例：续写时让对方自然地把奖金递过来、一笔带过即可，不特意描写、不解释缘由，在场的人都视为理所当然；不要再写入 /pkm/player/money。` : (battlePrizeSkipReason(m.type,outcome) ? `奖金：本场没有（${battlePrizeSkipReason(m.type,outcome)}）。续写时不要描写付钱或收钱，也不要写入金钱变化。` : ''),
+    rental ? '奖金：本场没有（考场检定对战不涉及奖金）。续写时不要描写付钱或收钱，也不要写入金钱变化。' : prizeAward ? `奖金（脚本已写入）：对手付给${userName()} ${prizeAward.amount} 元（对手最高 Lv${prizeAward.level}×${prizeAward.rate}）；当前金钱 ${readPkm().player.money} 元。这是对战后的寻常惯例：续写时让对方自然地把奖金递过来、一笔带过即可，不特意描写、不解释缘由，在场的人都视为理所当然；不要再写入 /pkm/player/money。` : (battlePrizeSkipReason(m.type,outcome) ? `奖金：本场没有（${battlePrizeSkipReason(m.type,outcome)}）。续写时不要描写付钱或收钱，也不要写入金钱变化。` : ''),
     bondNotes.length ? `战斗亲密值（脚本已加）：${bondNotes.join('，')}` : '',
     honorNotes.length ? `徽章奖励亲密值（脚本已加）：${honorNotes.join('，')}` : '',
     evGains.length ? `努力值（脚本已加）：${evGains.map(x=>`${x.name} ${x.changes.map(c=>`${K.STAT_ZH[c.stat]}+${c.gain}`).join('、')}（合计 ${x.total}/510）`).join('；')}` : '',
@@ -9676,14 +9781,14 @@ async function applyResult(m, payload) {
     rewardWarnings.length ? `结算提示：${rewardWarnings.join(' ')}` : '',
     line ? `对手的台词（供续写）：「${line}」` : '',
     narrative.length ? `战斗经过（对战系统的记录，续写时按这个先后顺序把交手写具体：谁用了什么招式、命中与效果、能力变化、换人与倒下；可以补充动作、表情、指令和台词，但不要改动招式、顺序与结果。“第N回合”只是记录标签，正文不要写“第几回合”，也不要照抄“XX 使用了 YY！”这类记录句式，要改写成连贯的动作描写；上面的等级、体力数值也只供参考，不写进正文）：\n${narrative.join('\n')}` : '',
-    '（变量已写入：体力/状态、剩余PP、经验与等级、等级进化、升级学招/待替换招式、精灵球、收服入队（初始亲密值 40）、图鉴、战斗亲密值、努力值、首次赢得道馆徽章及对应1000声望、对战奖金。请按上面的逐回合战斗经过把这场对战详细写出来，不改写胜负，也不要重复写入这些变量。）'].filter(Boolean).join('\n');
+    rental ? '（变量已写入：仅战绩与图鉴（对手登记为已遇见）。本场用的是考场借用的宝可梦，没有写回队伍；请不要为借用的宝可梦或你自己的队伍写入体力、PP、经验、等级、努力值、亲密值、持有物或入队变化。请按上面的逐回合战斗经过把这场对战详细写出来，不改写胜负，也不要重复写入这些变量。）' : '（变量已写入：体力/状态、剩余PP、经验与等级、等级进化、升级学招/待替换招式、精灵球、收服入队（初始亲密值 40）、图鉴、战斗亲密值、努力值、首次赢得道馆徽章及对应1000声望、对战奖金。请按上面的逐回合战斗经过把这场对战详细写出来，不改写胜负，也不要重复写入这些变量。）'].filter(Boolean).join('\n');
   const text = `<pkm_result>${JSON.stringify({...res, experience:xpGains,effort:evGains})}</pkm_result>\n${human}`;
   if(m.type==='wild'){
     const pendingCount=unsettledWild(readPkm(),findStat()?.id??-1).length;
     return {summary:result.summary,outcomeZh:OUTCOME_ZH[outcome]||'结束',text,batched:true,pendingCount,experience:xpGains,effort:evGains,evolutionBalls,warnings:rewardWarnings,prize:prizeAward};
   }
   fillInput(text);
-  return { summary: result.summary, outcomeZh: OUTCOME_ZH[outcome] || '结束', text, experience:xpGains,effort:evGains,evolutionBalls,warnings:rewardWarnings,prize:prizeAward };
+  return { summary: result.summary, outcomeZh: OUTCOME_ZH[outcome] || '结束', text, rental:!!rental, experience:xpGains,effort:evGains,evolutionBalls,warnings:rewardWarnings,prize:prizeAward };
 }
 function fillInput(text) {
   const ta = PD.getElementById('send_textarea'); if (!ta) return;
@@ -10720,7 +10825,7 @@ async function start() {
     if (raw && [...(raw.party?.slots || []), ...(raw.party?.box || [])].some(m => hasMon(m) && (persistentFormTarget(m) || JSON.stringify(m.ability ?? null) !== JSON.stringify(singleAbility(m))))) writePkm(() => {}).catch(e => LOG('旧存档特性规范化失败', e));
   });
   LOG('修复版已加载：徽章显示兼容、跟随宝可梦漫游与生态叫声、队伍栏与精灵球位置持久、覆盖层全屏');
-  P.PKMKanto = { __owner: instance, masterTierVersion:'pokemon-master-v1', masterOracleVersion:'master-oracle-v3', masterReadVersion:'master-levelk-v1', rosterAuthorityVersion:ROSTER_AUTHORITY_BUILD, commandVersion:COMMAND_BUILD,replacementVersion:'public-reserves-v71',officialNamesVersion:OFFICIAL_NAMES.version, opponentTrainingVersion:'tier-pokemon-ev-v71', featureVersion:FEATURE_BUILD, localEcologyVersion:LOCAL_ECOLOGY_VERSION, storyVersion:STORY_BUILD, aiVersion:AI_BUILD, tierWiringVersion:TIER_WIRING_BUILD, mobileScrollVersion:MOBILE_SCROLL_PATCH, flinchPatchVersion:FLINCH_PATCH, rulesPatchVersion:'20261118-hit-lifecycle-v1', battleRulesVersion:BATTLE_RULES_PATCH, showdownCommit:SHOWDOWN_COMMIT, worldbookStoryPolicy:'date-key-autostart-v1', johtoMapVersion: '20261113-johto-map-1', version: VERSION, fixVersion: REPAIR_BUILD, bondVersion:PKMBondSync.version, base: BASE, mountDex, installBagDrag, healAtCenter, recordMapPoint, canHealAtCenter, mapPointText, speciesSprite:(id)=>localSprite(PERSISTENT_SPECIES[id]?.front||'')||null, openBattle: spec => openBattle(spec), openPanel, togglePanel, closePanel, read: readPkm, regionalBuild: "20261118-status-restore-v8.1", inventoryPatchVersion:INVENTORY_PATCH_VERSION, battleStartPolicyVersion:BATTLE_START_POLICY_VERSION, useRegionalDex: name => writePkm(pkm=>applyRegionalDexSwitch(pkm,name)), purchaseItems, shopAccess, mapShopVersion:'map-shop-presence-v1', refresh: refreshAll };
+  P.PKMKanto = { __owner: instance, rentalVersion:RENTAL_BUILD, masterTierVersion:'pokemon-master-v1', masterOracleVersion:'master-oracle-v3', masterReadVersion:'master-levelk-v1', rosterAuthorityVersion:ROSTER_AUTHORITY_BUILD, commandVersion:COMMAND_BUILD,replacementVersion:'public-reserves-v71',officialNamesVersion:OFFICIAL_NAMES.version, opponentTrainingVersion:'tier-pokemon-ev-v71', featureVersion:FEATURE_BUILD, localEcologyVersion:LOCAL_ECOLOGY_VERSION, storyVersion:STORY_BUILD, aiVersion:AI_BUILD, tierWiringVersion:TIER_WIRING_BUILD, mobileScrollVersion:MOBILE_SCROLL_PATCH, flinchPatchVersion:FLINCH_PATCH, rulesPatchVersion:'20261118-hit-lifecycle-v1', battleRulesVersion:BATTLE_RULES_PATCH, showdownCommit:SHOWDOWN_COMMIT, worldbookStoryPolicy:'date-key-autostart-v1', johtoMapVersion: '20261113-johto-map-1', version: VERSION, fixVersion: REPAIR_BUILD, bondVersion:PKMBondSync.version, base: BASE, mountDex, installBagDrag, healAtCenter, recordMapPoint, canHealAtCenter, mapPointText, speciesSprite:(id)=>localSprite(PERSISTENT_SPECIES[id]?.front||'')||null, openBattle: spec => openBattle(spec), openPanel, togglePanel, closePanel, read: readPkm, regionalBuild: "20261118-status-restore-v8.1", inventoryPatchVersion:INVENTORY_PATCH_VERSION, battleStartPolicyVersion:BATTLE_START_POLICY_VERSION, useRegionalDex: name => writePkm(pkm=>applyRegionalDexSwitch(pkm,name)), purchaseItems, shopAccess, mapShopVersion:'map-shop-presence-v1', refresh: refreshAll };
   listen(P, 'message', onHostMessage);
   const chatEl = PD.getElementById('chat');
   if (chatEl) { const mo = new P.MutationObserver(() => { clearTimeout(mo._t); mo._t = setTimeout(scanSetup, 60); }); mo.observe(chatEl, { childList: true, subtree: true }); cleanups.push(() => mo.disconnect()); }
