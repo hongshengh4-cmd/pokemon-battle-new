@@ -15,6 +15,7 @@
   const COMMIT = '5b88c476113d51a939bddbcd00b5cd182a5d8058';
   if (PS?.commit !== COMMIT) throw Error('Showdown规则内核缺失或版本不匹配。');
   const VERSION = '20261119-showdown-rules-v1';
+  const LOG_TEXT_BUILD = 'battle-log-text-v1';
   const REPLACEMENT_VERSION = 'public-reserves-v71';
   const ENV = root.PKMFieldEnvironment;
   if (ENV?.version !== '20261118-field-interactions-v1') throw Error('天气与场地模块未就绪，请完整覆盖修复包并刷新。');
@@ -107,7 +108,200 @@
       this._initializing=false;this._initial=null;this._readProtocol();this._syncFromPS();this._pumpReplacements();
       this.rng=()=>b.random(0x100000000)/0x100000000; // Capture only; AI never receives this.
     }
-    say(text){return super.say(root.PKMOfficialNames ? root.PKMOfficialNames.displayText(text) : text);}
+    say(text){
+      const o=this._logOverride; // battle-log-text-v1
+      if(o){if(o.text===null||o.used)return;o.used=true;text=o.text;}
+      return super.say(root.PKMOfficialNames ? root.PKMOfficialNames.displayText(text) : text);
+    }
+    /* battle-log-text-v1：协议行 → 战斗记录文字。写法对照 Pokémon Showdown 客户端对同一协议行的解释
+     * （位置参数在前，[from] / [of] / [silent] 等标记在后）。返回 undefined = 维持原来的文字；null = 不显示。 */
+    // 内核把名字截到 20 个字符（“Alcremie-Rainbow-Swi”），截断后译不出中文名；按同一方队伍里的名字找回全名。
+    _identName(ident){
+      const raw=sourceName(ident);if(raw.length<20)return raw;
+      const m=/^p([12])/.exec(ident||''),side=m&&this._ps?.sides?.[Number(m[1])-1];
+      const q=side?.pokemon?.find(x=>x.name===raw),full=q&&this._native(q)?.name;
+      return full&&String(full).startsWith(raw)?full:raw;
+    }
+    _logTextFor(type,a,name){
+      const kwAt=a.findIndex((x,i)=>i>=2&&/^\[[a-zA-Z]+\]/.test(x)),pa=kwAt<0?a:a.slice(0,kwAt),K={};
+      if(kwAt>=0)for(const x of a.slice(kwAt)){const m=/^\[([a-zA-Z]+)\] ?(.*)$/.exec(x);if(m)K[m[1]]=m[2]||true;}
+      if(K.silent&&!['move','switch','drag','faint','replace','swap'].includes(type))return null;
+      const who=x=>/^p[12][a-z]?: /.test(x||'')?this._identName(x):'';
+      const strip=x=>String(x||'').replace(/^(move|ability|item|pokemon): /,'');
+      const from=typeof K.from==='string'?K.from:'',fromId=norm(strip(from));
+      const fromKind=from.startsWith('ability: ')?'ability':from.startsWith('item: ')?'item':from.startsWith('move: ')?'move':from?'other':'';
+      const ofName=who(K.of),other=typeof K.of==='string'&&K.of!==a[2]?ofName:'',holder=ofName||name;
+      const eff=pa[3]||'',effId=norm(strip(eff));
+      const STAT={atk:'攻击',def:'防御',spa:'特攻',spd:'特防',spe:'速度',accuracy:'命中率',evasion:'闪避率'},stat=x=>STAT[x]||x;
+      const typeZh=t=>root.PKMMechanics?.TYPE_ZH?.[t]||t;
+      switch(type){
+        case 'move': return K.from==='lockedmove'?`${name} 使用了 ${pa[3]}！`:undefined; // 蓄力 / 连续招式的后续回合不是“在招式效果中”
+        case 'cant': {
+          if(effId==='flinch')return `${name} 畏缩了，无法使用招式！`;
+          if(effId==='focuspunch')return `${name} 的注意力被打断，无法使用真气拳！`;
+          if(effId==='shelltrap')return `${name} 的陷阱甲壳没有被触发！`;
+          if(effId==='nopp')return `${name} 的招式没有 PP 了！`;
+          if(effId==='truant')return `${name} 正在偷懒！`;
+          if(pa[4]&&effId!=='recharge')return `${name} 因${STATUS[effId]||label(eff)}无法使用 ${pa[4]}！`;
+          return undefined;
+        }
+        case '-fail': {
+          if(effId==='unboost'){ // 能力下降被挡住：说的是“谁的什么挡住了”，不是招式失败
+            const what=pa[4]?stat(pa[4]):'能力';
+            if(fromKind==='ability')return `${holder} 的${label(from)}特性阻止了${what}降低！`;
+            if(fromKind==='item')return `${holder} 的${label(from)}阻止了${what}降低！`;
+            return `${name} 的${what}不会降低！`;
+          }
+          const weatherMove=['sunnyday','raindance','sandstorm','hail','snowscape','chillyreception'].includes(effId);
+          if(fromId==='desolateland')return weatherMove?'非常猛烈的日照没有受到任何影响！':'水属性的招式在非常猛烈的日照下蒸发了！';
+          if(fromId==='primordialsea')return weatherMove?'大雨没有受到任何影响！':'火属性的招式被大雨浇灭了！';
+          if(fromId==='uproar')return `吵闹声让 ${name} 无法入睡！`;
+          if(fromId==='dynamax'||effId==='dynamax')return '招式被极巨化的力量挡住了！';
+          if(fromKind==='ability')return `${holder} 的${label(from)}特性使招式失败了！`;
+          if(STATUS[effId])return `${name} 已经处于${STATUS[effId]}状态了！`;
+          if(effId==='heal')return `${name} 的体力是满的！`;
+          if(effId==='substitute')return K.weak?`${name} 的体力不足，无法制造替身！`:`${name} 已经有替身了！`;
+          if(effId==='shedtail')return K.weak?`${name} 的体力不足，无法使用断尾！`:`${name} 已经有替身了！`;
+          if(K.heavy)return `${name} 太重了，无法被带上天空！`;
+          if(K.forme)return `${name} 现在的样子无法使用这个招式！`;
+          return '但是，招式失败了！'; // 内核没有说明原因；这一行的宝可梦不一定是出招的一方，不点名
+        }
+        case '-immune':
+          if(fromKind==='ability')return `${holder} 的${label(from)}特性使它不受影响！`;
+          if(fromKind==='item')return `${holder} 的${label(from)}使它不受影响！`;
+          return undefined;
+        case '-boost': case '-unboost':
+          return Number(pa[4])===0?`${name} 的${stat(pa[3])}已经无法再${type==='-boost'?'提高':'降低'}了！`:undefined;
+        case '-setboost': {
+          const n=Number(pa[4]);
+          if(fromId==='bellydrum')return `${name} 削减了体力，把${stat(pa[3])}提升到了最大！`;
+          if(fromId==='angerpoint')return `${name} 被击中要害，${stat(pa[3])}提升到了最大！`;
+          return `${name} 的${stat(pa[3])}变成了 ${n>0?'+':''}${n} 级！`;
+        }
+        case '-swapboost': return `${name} 与 ${who(pa[3])} 交换了${pa[4]?pa[4].split(/,\s*/).map(stat).join('、'):'全部'}能力变化！`;
+        case '-copyboost': return `${name} 复制了 ${who(pa[3])} 的能力变化！`;
+        case '-invertboost': return `${name} 的能力变化颠倒了！`;
+        case '-clearpositiveboost': return `${name} 提高的能力被夺走了！`;
+        case '-clearnegativeboost': return `${name} 降低的能力复原了！`;
+        case '-sethp': return fromId==='painsplit'?'双方平分了体力！':undefined;
+        case '-hitcount': return `击中了 ${pa[3]} 次！`;
+        case '-ohko': return '一击必杀！';
+        case '-transform': return `${name} 变身成了 ${who(pa[3])}！`;
+        case '-formechange': return fromKind==='ability'?`${name} 的${label(from)}特性让它改变了样子！`:`${name} 改变了样子！`;
+        case 'detailschange': {
+          const sp=PS.Dex.species.get(String(pa[3]||'').split(',')[0]); // 超级进化 / 原始回归 / 究极爆发另有专门的一句
+          return sp?.isMega||sp?.isPrimal||/ultra/i.test(sp?.forme||'')?undefined:`${name} 改变了样子！`;
+        }
+        case '-primal': return `${name} 原始回归，恢复了原始的样子！`;
+        case '-burst': return `${name} 究极爆发了！`;
+        case '-zbroken': return `${name} 没能完全挡住Ｚ招式！`;
+        case '-waiting': return `${name} 正在等待 ${who(pa[3])} 的招式……`;
+        case '-combine': return '两个招式合成了组合招式！';
+        case '-swapsideconditions': return '双方的场地效果互换了！';
+        case '-fieldactivate': {
+          const id=norm(strip(a[2]));
+          if(id==='perishsong')return '听到终焉之歌的宝可梦将在 3 回合后失去战斗能力！';
+          if(id==='iondeluge')return '电子雨倾泻到了场地上！';
+          if(id==='fairylock')return '下一回合谁也无法逃走！';
+          if(id==='payday'||id==='gmaxgoldrush'||id==='makeitrain')return '金币撒得到处都是！';
+          return `${label(a[2])}的效果遍及全场！`;
+        }
+        case '-start': {
+          let m;
+          if(effId==='typechange'){if(!pa[4])return other?`${name} 的属性变得和 ${other} 一样了！`:`${name} 的属性改变了！`;return `${name} 变成了${pa[4].split('/').map(typeZh).join('／')}属性！`;}
+          if(effId==='typeadd')return `${name} 增加了${typeZh(pa[4])}属性！`;
+          if((m=/^perish(\d)$/.exec(effId)))return `${name} 的终焉之歌倒计时变成 ${m[1]} 了！`;
+          if((m=/^stockpile(\d)$/.exec(effId)))return `${name} 蓄力了 ${m[1]} 次！`;
+          if((m=/^(?:protosynthesis|quarkdrive)(atk|def|spa|spd|spe)$/.exec(effId)))return `${name} 的${stat(m[1])}提高了！`;
+          if(effId==='confusion')return K.fatigue?`${name} 因为疲劳而混乱了！`:`${name} 混乱了！`;
+          if(effId==='substitute')return `${name} 制造了替身！`;
+          if(effId==='uproar')return K.upkeep?`${name} 还在吵闹！`:`${name} 开始吵闹了！`;
+          if(effId==='leechseed')return `${name} 被种下了寄生种子！`;
+          if(effId==='yawn')return `${name} 开始打瞌睡了！`;
+          if(effId==='futuresight')return `${name} 预知了未来的攻击！`;
+          if(effId==='doomdesire')return `${name} 把破灭之愿托付给了未来！`;
+          if(effId==='disable'&&pa[4])return fromKind==='ability'&&other?`${other} 的${label(from)}特性封住了 ${name} 的 ${pa[4]}！`:`${name} 的 ${pa[4]} 被封住了！`;
+          if(effId==='mimic'&&pa[4])return `${name} 学会了 ${pa[4]}！`;
+          return `${name} 获得了${label(eff)}${pa[4]?'（'+pa[4]+'）':''}效果！`; // 括号里只放位置参数，不把 [from] / [of] 标记写进去
+        }
+        case '-end':
+          if(effId==='futuresight'||effId==='doomdesire')return `${name} 受到了${label(eff)}的攻击！`;
+          if(effId==='substitute')return `${name} 的替身消失了！`;
+          if(effId==='confusion')return `${name} 的混乱解除了！`;
+          if(effId==='illusion')return `${name} 的幻觉被识破了！`;
+          return undefined;
+        case 'swap': return fromId==='allyswitch'?`${name} 和同伴交换了位置！`:undefined;
+        case '-singleturn':
+          if(effId==='helpinghand')return other?`${other} 准备帮助 ${name}！`:`${name} 得到了帮助！`; // 这一行的宝可梦是被帮助的一方
+          if(['followme','ragepowder','spotlight'].includes(effId))return `${name} 成为了注目的焦点！`;
+          if(effId==='focuspunch')return `${name} 正在集中精神！`;
+          if(effId==='shelltrap')return `${name} 设下了陷阱甲壳！`;
+          return undefined;
+        case '-activate': {
+          const isMove=eff.startsWith('move: ')||!/^(ability|item): /.test(eff);
+          if(effId==='confusion')return `${name} 正在混乱中！`;
+          if(effId==='trapped')return `${name} 无法逃走了！`;
+          if(effId==='struggle')return `${name} 没有可以使用的招式了！`;
+          if(effId==='substitute'&&K.damage)return `替身代替 ${name} 承受了攻击！`;
+          if(isMove&&['bind','wrap','firespin','clamp','whirlpool','sandtomb','magmastorm','infestation','snaptrap','thundercage','gmaxcentiferno','gmaxsandblast'].includes(effId))
+            return other?`${name} 被 ${other} 的${label(eff)}困住了！`:`${name} 被${label(eff)}困住了！`; // 这一行的宝可梦是被困住的一方
+          if(isMove&&['spite','eeriespell','gmaxdepletion'].includes(effId)&&pa[4])return `${name} 的 ${pa[4]} 的 PP 减少了${pa[5]?' '+pa[5]:''}！`;
+          if(isMove&&effId==='grudge'&&pa[4])return `${name} 的 ${pa[4]} 因怨念失去了全部 PP！`;
+          if(eff.startsWith('item: ')&&effId==='leppaberry'&&pa[4])return `${name} 用${label(eff)}回复了 ${pa[4]} 的 PP！`;
+          if(isMove&&effId==='magnitude'&&pa[4])return `震级 ${pa[4]}！`;
+          if(effId==='skillswap'&&other)return `${name} 与 ${other} 互换了特性！`;
+          if(effId==='forewarn'&&pa[4])return `${name} 的预知梦察觉到了${other?' '+other+' 的':''} ${pa[4]}！`;
+          if(isMove&&(effId==='lockon'||effId==='mindreader')&&other)return `${name} 锁定了 ${other}！`;
+          if(isMove&&effId==='sketch'&&pa[4])return `${name} 写生了 ${pa[4]}！`;
+          if(isMove&&effId==='poltergeist'&&pa[4])return `${name} 即将受到自己携带的 ${pa[4]} 的攻击！`;
+          if(isMove&&effId==='powder')return `${name} 身上的粉尘碰到火焰，爆炸了！`;
+          if(isMove&&effId==='endure')return `${name} 挺住了攻击！`;
+          if(isMove&&['protect','detect','maxguard','spikyshield','kingsshield','banefulbunker','obstruct','silktrap','burningbulwark'].includes(effId))return `${name} 守住了攻击！`;
+          if(isMove&&['mist','safeguard','mistyterrain','electricterrain','psychicterrain','craftyshield','quickguard','wideguard','matblock'].includes(effId))return `${name} 受到${label(eff)}的保护！`;
+          return undefined;
+        }
+        case '-ability':
+          if(fromId==='trace')return `${name} 复制了${other?' '+other+' 的':''}${pa[3]}特性！`;
+          if(from)return `${name} 的特性变成了${pa[3]}！`; // 特性被招式或特性改写，不是“发动”
+          return undefined;
+        case '-item': {
+          const item=pa[3];
+          if(fromId==='frisk')return `${other||'对手'} 察觉到 ${name} 带着 ${item}！`;
+          if(fromKind==='move')return fromId==='recycle'?`${name} 回收了 ${item}！`:`${name} 得到了 ${item}！`;
+          if(fromKind==='ability')return ['magician','pickpocket'].includes(fromId)?`${name} 夺走了${other?' '+other+' 的':''} ${item}！`:`${name} 的${label(from)}特性让它得到了 ${item}！`;
+          if(norm(item)==='airballoon')return `${name} 靠着气球浮在空中！`;
+          return `${name} 带着 ${item}！`;
+        }
+        case '-enditem': {
+          const item=pa[3];
+          if(K.eat)return undefined;
+          if(fromId==='knockoff')return `${name} 的 ${item} 被拍落了！`;
+          if(fromId==='fling')return `${name} 投掷了 ${item}！`;
+          if(fromId==='corrosivegas')return `${name} 的 ${item} 被腐蚀了！`;
+          if(fromId==='incinerate')return `${name} 的 ${item} 被烧掉了！`;
+          if(fromId==='stealeat')return `${name} 的 ${item} 被${other?' '+other+' ':''}吃掉了！`;
+          if(['thief','covet','magician','pickpocket'].includes(fromId))return `${name} 的 ${item} 被夺走了！`;
+          if(norm(item)==='airballoon')return `${name} 的气球破了！`;
+          if(K.weaken)return `${name} 的 ${item} 减弱了招式的威力！`;
+          if(!from)return `${name} 的 ${item} 发动并消耗掉了！`;
+          return undefined;
+        }
+        case '-damage': {
+          if(!from)return undefined;
+          if(fromId==='recoil')return `${name} 受到了反作用力的伤害！`;
+          if(from.startsWith('pokemon: '))return /^mimikyu/.test(fromId)?`${name} 的画皮脱落了，受到了伤害！`:`${name} 受到了伤害！`;
+          if(fromKind==='other'&&['highjumpkick','jumpkick','axekick','supercellslam'].includes(fromId))return `${name} 收不住势头，撞伤了自己！`;
+          if(fromKind==='other'&&['mindblown','steelbeam','chloroblast'].includes(fromId))return `${name} 因${label(from)}的反作用受到了伤害！`;
+          if(fromKind==='ability'&&other)return `${name} 因 ${other} 的${label(from)}特性受到了伤害！`;
+          if(fromKind==='item'&&other)return `${name} 因 ${other} 的${label(from)}受到了伤害！`;
+          return undefined;
+        }
+        case '-heal':
+          if(fromId==='wish'&&typeof K.wisher==='string')return K.wisher===name?`${name} 的祈愿实现了，回复了体力！`:`${K.wisher} 的祈愿实现了，${name} 回复了体力！`;
+          return undefined;
+        default: return undefined;
+      }
+    }
     onEnter() { /* Rules entry point is Showdown switchIn, never Legacy.onEnter. */ }
     _animKey(p){return {...super._animKey(p),speciesId:p.illusion?.speciesId||p.speciesId};} // Illusion reveal is a presentation form event, not a real species change.
     _native(q) { return q?.side && Number.isInteger(slotOf(q)) ? this.teams[q.side.n]?.[slotOf(q)] : null; }
@@ -250,11 +444,20 @@
     _byIdent(ident){const match=/^p([12])([a-z])?: /.exec(ident||'');if(!match)return null;const s=this._ps.sides[Number(match[1])-1];if(!s)return null;return this._native(match[2]?s.active[match[2].charCodeAt(0)-97]:s.pokemon.find(q=>q.fullname===ident));}
     _protocolLine(line,args=null) {
       const a=line.split('|'),type=a[1];
-      const p=this._native(args?.[1])||this._byIdent(a[2]),name=/^p[12][a-z]?: /.test(a[2]||'')?sourceName(a[2]):p?.name||sourceName(a[2]),target=this._native(args?.[3])||this._byIdent(a[4]);
+      const p=this._native(args?.[1])||this._byIdent(a[2]),name=/^p[12][a-z]?: /.test(a[2]||'')?this._identName(a[2]):p?.name||sourceName(a[2]),target=this._native(args?.[3])||this._byIdent(a[4]);
       const pos=p?this._animPos(p):null;
       if(this._c6Entry&&(type==='move'||type==='turn'||type==='upkeep'||(type==='switch'||type==='drag')&&p===this._c6Entry)){
         if(!this._c6Entry._c6Rocks)this._c6Entry._c6Rocks='no-chip';this._c6Entry=null;}
-      const from=a.slice(4).find(x=>x.startsWith('[from] ability: '));if(from&&p)p._aiPublicAbility=norm(from.slice(16));
+      const from=a.slice(3).find(x=>x.startsWith('[from] ability: '));
+      if(from&&type!=='-enditem'){
+        // battle-log-text-v1：这类行里特性属于 [of] 那一只（静电、粗糙皮肤、察觉、降雨……），不是这一行的主语。
+        const id=norm(from.slice(16)),ofIdent=(a.find(x=>x.startsWith('[of] '))||'').slice(5),ofMon=ofIdent?this._byIdent(ofIdent):null;
+        const byOf=['-damage','-status','-fail','-immune','-start','-boost','-unboost','-setboost','-weather','-fieldstart','-sidestart','-block'].includes(type)||(type==='-item'&&id==='frisk');
+        const owner=byOf&&ofMon?ofMon:p;if(owner)owner._aiPublicAbility=id;
+      }
+      const custom=this._logTextFor(type,a,name);
+      if(custom!==undefined)this._logOverride={text:custom,used:false};
+      try{
       switch(type){
         case 'start':this.say(this.double?'双打战斗开始！':'战斗开始！');break; // BeforeSwitchIn has not installed Illusion yet; never reveal the true roster here.
         case 'move': {
@@ -333,6 +536,10 @@
         case 'tie':if(!this.outcome)this.say('双方同时失去战斗能力，本场平局。');break;
         case 'error':this.lastRuleError=a[2];break;
         default:break; // Raw canonical replay remains in _ps.log, not discarded.
+      }
+      }finally{
+        const o=this._logOverride;this._logOverride=null;
+        if(o&&o.text!==null&&!o.used)this.say(o.text); // 原来不显示的协议行，在这里补上
       }
       if(type==='-start'&&norm(a[3])==='dynamax'&&p)this.mechanicUsed[p._side].dynamax=true;
     }
