@@ -18,11 +18,12 @@ export function isCaptureBallName(value) {
   if (isMoveMachineName(s)) return false;
   return BALL_NAMES.has(s) || BALL_IDS.has(s.toLowerCase().replace(/[\s_-]+/g, ''));
 }
-const DEX_NAMES = Object.freeze({kanto:'关都图鉴',johto:'城都图鉴'});
+const DEX_NAMES = Object.freeze({kanto:'关都图鉴',johto:'城都图鉴',hoenn:'丰缘图鉴'}); // hoenn-dex-v1
 const object = x => !!x && typeof x === 'object' && !Array.isArray(x);
 const hasItem = (pkm, name) => { const n = Number(pkm?.player?.bag?.[name]); return Number.isFinite(n) && n > 0; };
 export function activeRegionalDex(pkm) {
-  return pkm?.integration?.activeRegionalDex === 'johto' && hasItem(pkm, DEX_NAMES.johto) ? 'johto' : 'kanto';
+  const region = pkm?.integration?.activeRegionalDex;
+  return typeof region === 'string' && region !== 'kanto' && Object.hasOwn(DEX_NAMES, region) && hasItem(pkm, DEX_NAMES[region]) ? region : 'kanto';
 }
 export function regionalDexUseState(pkm, value) {
   const name = String(value ?? '').trim(), region = Object.keys(DEX_NAMES).find(k => DEX_NAMES[k] === name);
@@ -30,8 +31,8 @@ export function regionalDexUseState(pkm, value) {
   const from = activeRegionalDex(pkm), owned = hasItem(pkm, name);
   // Kanto was the original always-available status UI. An old Johto save may
   // have never registered that original device in its bag. Recover ONLY it,
-  // on an explicit confirmed return; never grant an unowned Johto device.
-  const restore = !owned && region === 'kanto' && from === 'johto';
+  // on an explicit confirmed return; never grant an unowned Johto/Hoenn device.
+  const restore = !owned && region === 'kanto' && from !== 'kanto';
   return {allowed:owned || restore,restore,name,region,from,reason:owned || restore ? '' : '尚未获得' + name};
 }
 export function applyRegionalDexSwitch(pkm, value) {

@@ -1,8 +1,8 @@
 /* Native trainer-card presentation. Earned records arrive from the native
  * floor-specific view; this module never reads, grants or saves game state.
  */
-import {planBadgeDisplay} from './badge-records.mjs?v=20261118-badge-motion-v1';
-import {BADGE_ART,BADGE_CSS} from './badge-assets.mjs?v=20261118-badge-motion-v1';
+import {planBadgeDisplay} from './badge-records.mjs?v=20261118-badge-motion-v1-hoenn-dex-v1';
+import {BADGE_ART,BADGE_CSS} from './badge-assets.mjs?v=20261118-badge-motion-v1-hoenn-dex-v1';
 export const BADGE_MOTION_VERSION = '20261118-badge-motion-v1';
 const esc = s => String(s ?? '').replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const artByName = new Map(BADGE_ART.map(a => [a.name,a]));
@@ -25,10 +25,11 @@ export function badgeCollectionsHTML(badges,{activeDex='kanto'}={}) {
     '<div class="badges badge-rack" data-badge-managed role="group" aria-label="'+esc(g.title+'，已获得'+g.earnedCount+'枚，共'+g.total+'个槽位')+'">'+
     g.slots.map(b => {
       const art = artByName.get(b.name); if (!art) return '';
-      const label = esc(b.name+' · '+(b.earned ? '已获得，放大查看' : '未获得'));
+      const shown = b.label || b.name; // hoenn-dex-v1
+      const label = esc(shown+' · '+(b.earned ? '已获得，放大查看' : '未获得'));
       const content = b.earned ? '<img src="'+art.src+'" alt="" width="44" height="44" decoding="async" draggable="false">' : '<span class="badge-empty-shape" aria-hidden="true" style="mask-image:url(&quot;'+art.src+'&quot;);-webkit-mask-image:url(&quot;'+art.src+'&quot;)"></span>';
       const data = ' data-badge-name="'+esc(b.name)+'" data-earned="'+b.earned+'" data-league-group="'+b.leagueGroup+'" title="'+label+'" aria-label="'+label+'"';
-      const name = '<span class="badge-name">'+esc(b.name.replace(/徽章$/,''))+'</span>';
+      const name = '<span class="badge-name">'+esc(shown.replace(/徽章$/,''))+'</span>';
       return b.earned ? '<button type="button" class="bdg on"'+data+' aria-haspopup="dialog" aria-expanded="false" aria-pressed="false">'+content+name+'</button>' : '<div class="bdg off" role="img"'+data+'>'+content+name+'</div>';
     }).join('')+'</div></section>').join('');
   const earned = plan.groups.some(g => g.earnedCount > 0);
@@ -65,9 +66,9 @@ export function installBadgeInteraction({win,root,host=win}) {
     const index = visibleEarned.indexOf(record), signature = record.name+'|'+visibleEarned.map(b => b.name).join('|');
     if (signature !== detailSignature) {
       detailSignature = signature;
-      const image = dialog.querySelector('.badge-view-art'); image.src = art.src; image.alt = record.name+'材质细节';
-      dialog.querySelector('.badge-view-name').textContent = record.name;
-      dialog.querySelector('.badge-view-origin').textContent = ({indigo:'关都联盟',orange:'橘子联盟',silver:'城都联盟'})[record.leagueGroup]+' · '+art.place;
+      const image = dialog.querySelector('.badge-view-art'); image.src = art.src; image.alt = (record.label || record.name)+'材质细节';
+      dialog.querySelector('.badge-view-name').textContent = record.label || record.name;
+      dialog.querySelector('.badge-view-origin').textContent = ({indigo:'关都联盟',orange:'橘子联盟',silver:'城都联盟',hoenn:'丰缘联盟'})[record.leagueGroup]+' · '+art.place;
       dialog.querySelector('.badge-view-material').textContent = art.material;
       dialog.querySelector('.badge-view-description').textContent = art.description;
       dialog.querySelector('.badge-view-position').textContent = (index+1)+' / '+visibleEarned.length;

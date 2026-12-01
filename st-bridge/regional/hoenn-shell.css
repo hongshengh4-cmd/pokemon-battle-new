@@ -1,0 +1,307 @@
+/* 丰缘图鉴外壳（hoenn-dex-v1）。只负责外观与布局：图鉴、背包、地图、附近、好感、
+   训练家六个页面仍由原版 status.js 生成和处理。#pkdex-v121-root [data-native-region=hoenn] 在构建时替换为地区前缀。 */
+
+/* —— 1. 把原版关都硬件外壳收起来，只留屏幕内容 —— */
+#pkdex-v121-root [data-native-region=hoenn]>.pkdex[data-skin=hardware]{width:100%;max-width:none;margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;isolation:auto;user-select:auto}
+#pkdex-v121-root [data-native-region=hoenn]>.pkdex:before,#pkdex-v121-root [data-native-region=hoenn]>.pkdex>.dx-head,#pkdex-v121-root [data-native-region=hoenn]>.pkdex>.dx-foot,#pkdex-v121-root [data-native-region=hoenn]>.pkdex>.hardware-only{display:none!important}
+#pkdex-v121-root [data-native-region=hoenn] #hcNativeSlot{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
+#pkdex-v121-root [data-native-region=hoenn] #hcNativeSlot .dx-shell{display:flex!important;flex:1;min-height:0;min-width:0;margin:0;padding:0;background:transparent;border:0;border-radius:0;box-shadow:none}
+#pkdex-v121-root [data-native-region=hoenn] #hcNativeSlot .screen-assembly,#pkdex-v121-root [data-native-region=hoenn] #hcNativeSlot .glass-frame{display:contents!important}
+#pkdex-v121-root [data-native-region=hoenn] #hcNativeSlot .hardware-only,#pkdex-v121-root [data-native-region=hoenn] #hcNativeSlot .dx-tabs{display:none!important}
+#pkdex-v121-root [data-native-region=hoenn] #hcNativeSlot .dx-screen{display:block!important;flex:1;min-height:0!important;max-height:none!important;height:100%!important;overflow:auto!important;border:0;border-radius:0;background:#f5f8f2;background-image:none;color:#1d2433;margin:0;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin}
+
+/* —— 2. 机身 —— */
+#pkdex-v121-root [data-native-region=hoenn] .hc{--o-hi:#ff8d5c;--o1:#f65b23;--o2:#ea491a;--o3:#d23b12;--o-lo:#a82a0a;--edge:#5d1906;--band:#33363c;--ink:#1c1e22;
+ --top-h:50px;--bot-h:60px;--dial:180px;--keys:42px;--hinge:30px;--gap:12px;--lead:112px;--persp:6000px;
+ /* 转盘：--ov 是探出机身左缘的比例，--lift 是转盘的厚度；黑色面板：--bz 屏幕黑边，--col 转盘座圈，--neck 转盘到屏幕黑边的间隔 */
+ --ov:.22;--lift:9px;--bz:9px;--col:10px;--neck:14px;--led:13px;--grn:38px;--ax:.66;--ay:.75;--panel:#292b30;
+ /* 屏幕高度只跟宽度走：机身始终是横放的长方形，切换页面、开合都不改变大小 */
+ --scr-h:clamp(204px,46vw,350px);
+ --band-h:calc(var(--scr-h) + var(--gap) * 2);
+ /* 转盘圆心（相对机身左上角），翻盖上的缺口用它定位 */
+ --dcx:calc(var(--dial) * (.5 - var(--ov)));--dcy:calc(var(--top-h) + 2px + var(--band-h) / 2);
+ --rc:calc(var(--dial) / 2 + var(--col));--side:calc(var(--dcx) - 2px + var(--dial) / 2 + var(--neck) + var(--bz));
+ --shape:122px 16px 16px 122px / 150px 16px 16px 150px;
+ position:relative;max-width:790px;margin:0 auto;padding:26px 0 4px;color:#27313d;font-size:13px;line-height:1.6}
+#pkdex-v121-root [data-native-region=hoenn] .hc *,#pkdex-v121-root [data-native-region=hoenn] .hc *:before,#pkdex-v121-root [data-native-region=hoenn] .hc *:after{box-sizing:border-box}
+#pkdex-v121-root [data-native-region=hoenn] .hc button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;appearance:none;-webkit-appearance:none}
+#pkdex-v121-root [data-native-region=hoenn] .hc button:focus-visible{outline:2px solid #ffe08a;outline-offset:2px}
+#pkdex-v121-root [data-native-region=hoenn] .hc svg{display:block}
+#pkdex-v121-root [data-native-region=hoenn] .hc-device{position:relative;margin:0 calc(var(--hinge) - 2px) 0 calc(var(--dial) * var(--ov) + 4px);perspective:var(--persp);perspective-origin:100% 50%}
+#pkdex-v121-root [data-native-region=hoenn] .hc-body{position:relative;z-index:1;display:flex;flex-direction:column;overflow:hidden;border:2px solid var(--edge);
+ border-radius:var(--shape);
+ background:linear-gradient(180deg,#ff7b45 0,var(--o1) 7%,var(--o2) 62%,var(--o3) 100%);
+ box-shadow:inset 0 2px 0 #ffb18a,inset 0 -3px 0 var(--o-lo),0 4px 0 #8f2408,0 7px 0 #601a07,0 14px 22px #0b0e1447}
+#pkdex-v121-root [data-native-region=hoenn] .hc-top{position:relative;flex:none;height:var(--top-h);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 20px 0 var(--lead)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-top:after{content:"";position:absolute;left:var(--lead);right:20px;top:7px;height:3px;border-radius:3px;background:linear-gradient(90deg,#ffc3a155,#ffc3a122 60%,transparent)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-brand{display:flex;align-items:baseline;gap:10px;min-width:0;white-space:nowrap}
+#pkdex-v121-root [data-native-region=hoenn] .hc-word{font:italic 900 22px/1 Arial,"Helvetica Neue",sans-serif;letter-spacing:1.6px;color:#8f2408;text-shadow:0 1px 0 #ff9d70,0 -1px 0 #5d190655}
+#pkdex-v121-root [data-native-region=hoenn] .hc-word em{font-style:italic;text-transform:lowercase}
+#pkdex-v121-root [data-native-region=hoenn] .hc-zh{font-size:11px;font-weight:700;letter-spacing:2px;color:#ffe4d3;text-shadow:0 -1px #8f2408}
+#pkdex-v121-root [data-native-region=hoenn] .hc-mini{align-self:center;display:flex;align-items:baseline;gap:7px;min-width:0;margin-left:4px;padding:3px 8px 2px;border-radius:5px;border:2px solid #7a1f08;background:linear-gradient(160deg,#c9dc9c,#a8c27b 70%,#93ae69);box-shadow:inset 0 2px 3px #3a4a2260,0 1px 0 #ff9d70;color:#33421f;overflow:hidden}
+#pkdex-v121-root [data-native-region=hoenn] .hc-mini strong{font:800 12px/1.3 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;letter-spacing:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pkdex-v121-root [data-native-region=hoenn] .hc-mini b{font:700 7px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.6px;white-space:nowrap}
+#pkdex-v121-root [data-native-region=hoenn] .hc-counts{display:flex;gap:4px;flex:none}
+#pkdex-v121-root [data-native-region=hoenn] .hc-counts span{display:flex;align-items:center;gap:4px;padding:3px 6px;border-radius:5px;border:1px solid #8f2408;border-bottom-color:#ff8d5c88;background:#9a2b0c;box-shadow:inset 0 2px 3px #4d130480;color:#ffc7a8;font-size:9px;line-height:1.5;white-space:nowrap}
+#pkdex-v121-root [data-native-region=hoenn] .hc-counts b{font:700 14px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;color:#fff3d6;min-width:9px;text-align:center}
+#pkdex-v121-root [data-native-region=hoenn] .hc-counts .shc{color:#ffd95a}
+
+/* 机身中段：整块都是橙色机身，只有屏幕四周和转盘座是黑色面板（照官方设定图）。
+   面板由四块拼成：转盘座圈、座圈到屏幕的过渡、绿键底座、屏幕黑边；外面统一描一圈凹槽线。 */
+#pkdex-v121-root [data-native-region=hoenn] .hc-band{position:relative;flex:none;display:grid;grid-template-columns:var(--side) minmax(0,1fr) var(--keys);height:var(--band-h)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-console{position:absolute;inset:0;pointer-events:none;filter:drop-shadow(0 1.5px 0 #ffa67a) drop-shadow(0 -1.5px 0 #9a2a0b)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-console i{position:absolute;background:var(--panel)}
+#pkdex-v121-root [data-native-region=hoenn] .c-collar{left:calc(var(--dcx) - 2px - var(--rc));top:calc(50% - var(--rc));width:calc(var(--rc) * 2);height:calc(var(--rc) * 2);border-radius:50%}
+#pkdex-v121-root [data-native-region=hoenn] .c-flare{left:calc(var(--dcx) - 2px);width:calc(var(--dial) / 2 + var(--neck) + 3px);top:calc(var(--gap) - var(--bz));bottom:calc(var(--gap) - var(--bz));
+ clip-path:polygon(0.0% calc((50% - var(--rc)) * 1.0000),3.3% calc((50% - var(--rc)) * 1.0000),6.7% calc((50% - var(--rc)) * 0.9998),10.0% calc((50% - var(--rc)) * 0.9993),13.3% calc((50% - var(--rc)) * 0.9979),16.7% calc((50% - var(--rc)) * 0.9954),20.0% calc((50% - var(--rc)) * 0.9912),23.3% calc((50% - var(--rc)) * 0.9849),26.7% calc((50% - var(--rc)) * 0.9758),30.0% calc((50% - var(--rc)) * 0.9637),33.3% calc((50% - var(--rc)) * 0.9478),36.7% calc((50% - var(--rc)) * 0.9279),40.0% calc((50% - var(--rc)) * 0.9034),43.3% calc((50% - var(--rc)) * 0.8741),46.7% calc((50% - var(--rc)) * 0.8396),50.0% calc((50% - var(--rc)) * 0.8000),53.3% calc((50% - var(--rc)) * 0.7550),56.7% calc((50% - var(--rc)) * 0.7049),60.0% calc((50% - var(--rc)) * 0.6498),63.3% calc((50% - var(--rc)) * 0.5903),66.7% calc((50% - var(--rc)) * 0.5270),70.0% calc((50% - var(--rc)) * 0.4607),73.3% calc((50% - var(--rc)) * 0.3925),76.7% calc((50% - var(--rc)) * 0.3237),80.0% calc((50% - var(--rc)) * 0.2559),83.3% calc((50% - var(--rc)) * 0.1910),86.7% calc((50% - var(--rc)) * 0.1313),90.0% calc((50% - var(--rc)) * 0.0792),93.3% calc((50% - var(--rc)) * 0.0377),96.7% calc((50% - var(--rc)) * 0.0101),100.0% calc((50% - var(--rc)) * 0.0000),100.0% calc(100% - (50% - var(--rc)) * 0.0000),96.7% calc(100% - (50% - var(--rc)) * 0.0101),93.3% calc(100% - (50% - var(--rc)) * 0.0377),90.0% calc(100% - (50% - var(--rc)) * 0.0792),86.7% calc(100% - (50% - var(--rc)) * 0.1313),83.3% calc(100% - (50% - var(--rc)) * 0.1910),80.0% calc(100% - (50% - var(--rc)) * 0.2559),76.7% calc(100% - (50% - var(--rc)) * 0.3237),73.3% calc(100% - (50% - var(--rc)) * 0.3925),70.0% calc(100% - (50% - var(--rc)) * 0.4607),66.7% calc(100% - (50% - var(--rc)) * 0.5270),63.3% calc(100% - (50% - var(--rc)) * 0.5903),60.0% calc(100% - (50% - var(--rc)) * 0.6498),56.7% calc(100% - (50% - var(--rc)) * 0.7049),53.3% calc(100% - (50% - var(--rc)) * 0.7550),50.0% calc(100% - (50% - var(--rc)) * 0.8000),46.7% calc(100% - (50% - var(--rc)) * 0.8396),43.3% calc(100% - (50% - var(--rc)) * 0.8741),40.0% calc(100% - (50% - var(--rc)) * 0.9034),36.7% calc(100% - (50% - var(--rc)) * 0.9279),33.3% calc(100% - (50% - var(--rc)) * 0.9478),30.0% calc(100% - (50% - var(--rc)) * 0.9637),26.7% calc(100% - (50% - var(--rc)) * 0.9758),23.3% calc(100% - (50% - var(--rc)) * 0.9849),20.0% calc(100% - (50% - var(--rc)) * 0.9912),16.7% calc(100% - (50% - var(--rc)) * 0.9954),13.3% calc(100% - (50% - var(--rc)) * 0.9979),10.0% calc(100% - (50% - var(--rc)) * 0.9993),6.7% calc(100% - (50% - var(--rc)) * 0.9998),3.3% calc(100% - (50% - var(--rc)) * 1.0000),0.0% calc(100% - (50% - var(--rc)) * 1.0000))}
+#pkdex-v121-root [data-native-region=hoenn] .c-pod{left:calc(var(--dcx) - 2px + (var(--dial) / 2 + var(--grn) / 2 + 7px + var(--lift) * .8) * var(--ax) - var(--grn) / 2 - 5px);top:calc(50% + (var(--dial) / 2 + var(--grn) / 2 + 7px + var(--lift) * .8) * var(--ay) - var(--grn) / 2 - 5px);width:calc(var(--grn) + 10px);height:calc(var(--grn) + 10px);border-radius:50%}
+#pkdex-v121-root [data-native-region=hoenn] .c-bezel{left:calc(var(--side) - var(--bz));right:calc(var(--keys) - var(--bz));top:calc(var(--gap) - var(--bz));bottom:calc(var(--gap) - var(--bz));border-radius:0 15px 15px 0}
+#pkdex-v121-root [data-native-region=hoenn] .hc-side{position:relative;min-width:0}
+#pkdex-v121-root [data-native-region=hoenn] .hc-led{position:absolute;left:calc(var(--dcx) - 2px + (var(--dial) / 2 + var(--led) / 2 + 9px) * var(--ax) - var(--led) / 2);top:calc(50% - (var(--dial) / 2 + var(--led) / 2 + 9px) * var(--ay) - var(--led) / 2);width:var(--led);height:var(--led);border-radius:50%;border:1px solid #16181b;background:radial-gradient(circle at 36% 30%,#ffd0c8 0,#ff5a4d 30%,#d81e1e 68%,#7c0d12 100%);box-shadow:0 0 7px #ff4d4070,0 1px 0 #55585f}
+#pkdex-v121-root [data-native-region=hoenn] .hc-led[data-new]{animation:hc-blink 1.6s ease-in-out infinite}
+@keyframes hc-blink{50%{filter:brightness(1.7);box-shadow:0 0 12px #ff5a4dd0,0 1px 0 #55585f}}
+#pkdex-v121-root [data-native-region=hoenn] .hc-green{position:absolute;left:calc(var(--dcx) - 2px + (var(--dial) / 2 + var(--grn) / 2 + 7px + var(--lift) * .8) * var(--ax) - var(--grn) / 2);top:calc(50% + (var(--dial) / 2 + var(--grn) / 2 + 7px + var(--lift) * .8) * var(--ay) - var(--grn) / 2);width:var(--grn);height:var(--grn);padding:0;border-radius:50%;border:4px solid #141518;background:radial-gradient(circle at 36% 28%,#e3ffe6 0,#7af09a 20%,#35cf62 48%,#159a3e 80%,#0c6b2a 100%);box-shadow:0 1px 0 #55585f,0 0 10px #46e07740,inset 0 -2px 3px #0a5a2390}
+#pkdex-v121-root [data-native-region=hoenn] .hc-green:hover{filter:brightness(1.1)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-green:active{transform:translateY(1px);filter:brightness(.92)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-frame{position:relative;min-width:0;height:var(--scr-h);margin:var(--gap) 0;border-radius:9px;border:3px solid #131518;background:#131518;box-shadow:0 1px 0 #55585f,0 0 0 1px #0d0e10;overflow:hidden}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lcd{position:absolute;inset:0;display:flex;flex-direction:column;border-radius:5px;overflow:hidden;background:#f5f8f2;color:#2c3340}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lcd:after{content:"";position:absolute;inset:0;border-radius:5px;pointer-events:none;box-shadow:inset 0 0 0 1px #ffffff55,inset 0 6px 14px #1e2a3a14;z-index:6}
+#pkdex-v121-root [data-native-region=hoenn] .hc-bar{flex:0 0 22px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 9px;background:linear-gradient(180deg,#ffe8d6,#ffd9bd);border-bottom:2px solid #f2ac80;color:#a04a22;font:700 9px/1.4 ui-monospace,SFMono-Regular,Consolas,"PingFang SC",monospace;letter-spacing:.06em;white-space:nowrap}
+#pkdex-v121-root [data-native-region=hoenn] .hc-bar span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+#pkdex-v121-root [data-native-region=hoenn] .hc-bar span:last-child{color:#b7754f;font-weight:500}
+#pkdex-v121-root [data-native-region=hoenn] .hc-keys{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;min-width:0}
+#pkdex-v121-root [data-native-region=hoenn] .hc-key{width:19px;height:54px;padding:0;display:grid;place-items:center;border-radius:10px;border:2px solid #6b1c07;background:linear-gradient(90deg,#fbfcfd,#e0e4e8 55%,#bcc2c9);box-shadow:inset 1px 1px 0 #fff,0 2px 0 #8f2408,0 3px 3px #4d130455}
+#pkdex-v121-root [data-native-region=hoenn] .hc-key svg{width:11px;height:11px;fill:none;stroke:#4b5058;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#pkdex-v121-root [data-native-region=hoenn] .hc-key:hover{filter:brightness(1.06)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-key:active{transform:translateY(2px);box-shadow:inset 1px 1px 0 #fff,0 0 0 #8f2408}
+#pkdex-v121-root [data-native-region=hoenn] .hc-keys span{font:700 6px/1 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:1.2px;color:#9a2a0b;text-shadow:0 1px #ff9d7088}
+
+/* 底部页签键：照参考图里的灰色条形键来做 */
+/* 这一排键的左右两端和屏幕的左右边对齐，不伸到屏幕外面 */
+#pkdex-v121-root [data-native-region=hoenn] .hc-bottom{flex:none;height:var(--bot-h);display:flex;align-items:center;padding:0 var(--keys) 0 var(--side)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) minmax(0,1.3fr);gap:6px;width:100%}
+#pkdex-v121-root [data-native-region=hoenn] .hc-tabs button{position:relative;display:flex;align-items:center;justify-content:center;gap:4px;min-width:0;min-height:38px;padding:4px 5px 4px 12px;border-radius:19px;border:2px solid #6b1c07;background:linear-gradient(180deg,#fbfcfd,#dfe3e8 55%,#bfc5cc);box-shadow:inset 0 1px 0 #fff,0 2px 0 #7f2108,0 3px 3px #4d130455;color:#4a515b;font-size:12px;font-weight:700;letter-spacing:0;line-height:1.3;white-space:nowrap;overflow:hidden}
+#pkdex-v121-root [data-native-region=hoenn] .hc-tabs button:before{content:"";position:absolute;left:7px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:#8d949d;box-shadow:inset 0 1px 1px #0006}
+#pkdex-v121-root [data-native-region=hoenn] .hc-tabs svg{width:14px;height:14px;flex:none;margin-left:3px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+#pkdex-v121-root [data-native-region=hoenn] .hc-tabs button:hover{filter:brightness(1.05)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-tabs button:active{transform:translateY(2px);box-shadow:inset 0 1px 0 #fff,0 0 0 #7f2108}
+#pkdex-v121-root [data-native-region=hoenn] .hc-tabs button[aria-selected=true]{background:linear-gradient(180deg,#3f434a,#2b2e33);border-color:#141518;color:#f4fff5;box-shadow:inset 0 2px 3px #0009,0 1px 0 #ff9d70}
+#pkdex-v121-root [data-native-region=hoenn] .hc-tabs button[aria-selected=true]:before{background:radial-gradient(circle at 35% 30%,#e3ffe6,#46e077 55%,#159a3e);box-shadow:0 0 6px #46e077}
+
+/* 精灵球转盘 */
+/* 转盘比机身厚、左边探出机身：:before 是转盘的侧壁（圆柱的厚度），:after 是落在机身上的影子 */
+#pkdex-v121-root [data-native-region=hoenn] .hc-dial{position:absolute;z-index:6;left:calc(var(--dcx) - var(--dial) / 2);top:calc(var(--dcy) - var(--dial) / 2 - var(--lift) / 2);width:var(--dial);height:var(--dial);padding:3px;border-radius:50%;background:#16171a;box-shadow:inset 0 1px 0 #6a6e76}
+#pkdex-v121-root [data-native-region=hoenn] .hc-dial:before{content:"";position:absolute;z-index:-1;inset:0;border-radius:50%;transform:translateY(var(--lift));background:linear-gradient(90deg,#6b6f77 0,#3a3d43 16%,#1d1f23 52%,#0c0d0f 100%);box-shadow:0 0 0 1px #08090a,inset 0 -2px 0 #ffffff1f}
+#pkdex-v121-root [data-native-region=hoenn] .hc-dial:after{content:"";position:absolute;z-index:-2;inset:2px -2px -2px 2px;border-radius:50%;transform:translateY(calc(var(--lift) + 5px));background:#0b0e14;opacity:.42;filter:blur(6px)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-dial-face{position:relative;width:100%;height:100%;border-radius:50%;overflow:hidden;transform:rotate(33deg);background:conic-gradient(from 210deg,#ffffff,#d6dade 18%,#fafbfc 37%,#c9ced4 58%,#f1f3f5 80%,#ffffff);box-shadow:inset 0 0 0 2px #ffffffc0,inset 0 -6px 10px #7e858f55}
+#pkdex-v121-root [data-native-region=hoenn] .hc-half{position:absolute;left:0;width:100%;height:50%;padding:0;border:0;background:transparent;display:grid;place-items:center}
+#pkdex-v121-root [data-native-region=hoenn] .hc-half.up{top:0;padding-bottom:18%}
+#pkdex-v121-root [data-native-region=hoenn] .hc-half.down{bottom:0;padding-top:18%}
+#pkdex-v121-root [data-native-region=hoenn] .hc-half svg{width:15px;height:15px;fill:none;stroke:#7b828c;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;transform:rotate(-33deg)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-half:hover{background:#ffffff66}
+#pkdex-v121-root [data-native-region=hoenn] .hc-half:active{background:#aeb4bc80}
+#pkdex-v121-root [data-native-region=hoenn] .hc-half:focus-visible{outline:none;background:#ffe08a99}
+#pkdex-v121-root [data-native-region=hoenn] .hc-dial-line{position:absolute;left:-2%;right:-2%;top:calc(50% - 4px);height:8px;background:#1b1d20;pointer-events:none}
+#pkdex-v121-root [data-native-region=hoenn] .hc-core{position:absolute;left:31%;top:31%;width:38%;height:38%;padding:0;border-radius:50%;border:6px solid #1b1d20;background:radial-gradient(circle at 36% 30%,#f2fbff 0,#b9dcee 22%,#7fb1d0 55%,#4a7c9c 100%);box-shadow:inset 0 -3px 5px #1f4a6680,0 0 0 1px #0d0e10}
+#pkdex-v121-root [data-native-region=hoenn] .hc-core:hover{filter:brightness(1.08)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-core:active{filter:brightness(.9)}
+
+/* 右侧转轴、顶部小凸起 */
+#pkdex-v121-root [data-native-region=hoenn] .hc-hinge{position:absolute;z-index:0;right:calc(4px - var(--hinge));top:8px;bottom:6px;width:var(--hinge);display:flex;flex-direction:column;filter:drop-shadow(0 6px 5px #0b0e1440)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-hinge b{flex:0 0 20px;border:2px solid #3f4349;background:linear-gradient(90deg,#8b9098,#f4f6f8 38%,#c3c8ce 66%,#737880);border-radius:6px 6px 2px 2px}
+#pkdex-v121-root [data-native-region=hoenn] .hc-hinge b:last-child{border-radius:2px 2px 6px 6px}
+#pkdex-v121-root [data-native-region=hoenn] .hc-hinge i{flex:1;border:2px solid var(--edge);border-top-width:1px;border-bottom-width:1px;background:linear-gradient(90deg,#b4310d,#ff8250 34%,#f0521f 58%,#a82a0a)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-hinge i:nth-of-type(2){flex:1.5;margin:0 -2px;border-width:2px;border-radius:3px;background:linear-gradient(90deg,#b22d0b,#c0360f 12%,#ff9366 30%,#f65b23 46%,#b22d0b 62%,#c0360f 74%,#ff9366 88%,#f65b23);background-size:210% 100%;background-position:0 0;transition:background-position .72s cubic-bezier(.3,.55,.25,1)}
+#pkdex-v121-root [data-native-region=hoenn] .hc.closed .hc-hinge i:nth-of-type(2){background-position:100% 0;transition:background-position .58s cubic-bezier(.6,.05,.75,.6)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-latch{position:absolute;z-index:2;left:58%;top:-12px;width:62px;height:16px;padding:0;border:2px solid var(--edge);border-bottom:0;border-radius:8px 8px 0 0;background:linear-gradient(180deg,#ff9366,#f65b23 70%,#e04418);box-shadow:inset 0 2px 0 #ffc3a1}
+#pkdex-v121-root [data-native-region=hoenn] .hc-latch i{position:absolute;left:14px;right:14px;top:5px;height:3px;border-radius:2px;background:#a82a0a;box-shadow:0 1px 0 #ff9d70}
+#pkdex-v121-root [data-native-region=hoenn] .hc-latch:hover{filter:brightness(1.07)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-latch{transition:transform .12s ease-out}
+#pkdex-v121-root [data-native-region=hoenn] .hc-latch:active,#pkdex-v121-root [data-native-region=hoenn] .hc.unlatch .hc-latch,#pkdex-v121-root [data-native-region=hoenn] .hc.thunk .hc-latch{transform:translateY(3px)}
+
+/* —— 翻盖 ——
+   盖子和机身一样大，左边留一个圆缺口让转盘露出来；绕右侧转轴朝外翻开，
+   翻到竖起来就看不见了（和参考图里俯视打开的图鉴一样，只剩右边的转轴）。 */
+#pkdex-v121-root [data-native-region=hoenn] .hc-shade{position:absolute;z-index:3;inset:0;border-radius:var(--shape);pointer-events:none;opacity:0;background:linear-gradient(90deg,#1a0a0500 0,#1a0a0599 45%,#0d0502cc 100%);transition:opacity .72s cubic-bezier(.3,.55,.25,1)}
+#pkdex-v121-root [data-native-region=hoenn] .hc.closed .hc-shade{opacity:1;transition:opacity .58s cubic-bezier(.6,.05,.75,.6)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lid{position:absolute;z-index:4;inset:0;overflow:hidden;cursor:pointer;border:2px solid var(--edge);border-radius:var(--shape);
+ background:linear-gradient(180deg,#ff8a57 0,#f8602a 9%,#ee4d1c 60%,#d83f14 100%);
+ box-shadow:inset 0 2px 0 #ffc09d,inset 0 -3px 0 var(--o-lo),inset -12px 0 16px #a82a0a55;
+ -webkit-mask:radial-gradient(circle at var(--dcx) var(--dcy),#0000 calc(var(--dial) / 2 + 9px),#000 calc(var(--dial) / 2 + 10px));
+ mask:radial-gradient(circle at var(--dcx) var(--dcy),#0000 calc(var(--dial) / 2 + 9px),#000 calc(var(--dial) / 2 + 10px));
+ transform-origin:100% 50%;transform:rotateY(90deg) scale(.93);filter:brightness(.5);visibility:hidden;pointer-events:none;-webkit-backface-visibility:hidden;backface-visibility:hidden;
+ transition:transform .72s cubic-bezier(.3,.55,.25,1),filter .72s linear,visibility 0s linear .72s}
+#pkdex-v121-root [data-native-region=hoenn] .hc.closed .hc-lid{transform:rotateY(0deg) scale(1);filter:brightness(1);visibility:visible;pointer-events:auto;transition:transform .58s cubic-bezier(.6,.05,.75,.6),filter .58s linear,visibility 0s}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lid-groove{position:absolute;inset:9px 12px 9px 9px;border-radius:112px 9px 9px 112px / 140px 9px 9px 140px;border:2px solid #b5310d;box-shadow:inset 0 1px 0 #ff9d7066,0 1px 0 #ff9d7088}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lid-gloss{position:absolute;inset:0;pointer-events:none;background:linear-gradient(108deg,#fff0 36%,#ffffff33 45%,#fff0 55%),linear-gradient(180deg,#ffffff24 0,#fff0 24%);background-size:260% 100%,100% 100%;background-position:135% 0,0 0;background-repeat:no-repeat;transition:background-position .72s cubic-bezier(.3,.55,.25,1)}
+#pkdex-v121-root [data-native-region=hoenn] .hc.closed .hc-lid-gloss{background-position:36% 0,0 0;transition:background-position 1s cubic-bezier(.2,.6,.2,1) .05s}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lid-notch{position:absolute;left:calc(var(--dcx) - var(--dial) / 2 - 12px);top:calc(var(--dcy) - var(--dial) / 2 - 12px);width:calc(var(--dial) + 20px);height:calc(var(--dial) + 20px);border-radius:50%;pointer-events:none;box-shadow:0 0 0 2px var(--edge),0 0 0 4px #ffb99570,0 0 0 9px #d8441a,0 0 0 11px #a82a0a80,0 0 14px 12px #7a1f0830}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lid-vents{position:absolute;right:26px;top:24px;display:flex;gap:5px}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lid-vents i{width:24px;height:5px;border-radius:3px;background:#a82a0a;box-shadow:inset 0 2px 2px #5d190690,0 1px 0 #ff9d70}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lens{position:absolute;left:calc(48% - 36px);top:calc(var(--dcy) - 38px);width:72px;height:72px;padding:0;border-radius:50%;border:10px solid #1b1d20;background:radial-gradient(circle at 36% 28%,#e9ffec 0,#86f3a3 18%,#35cf62 46%,#159a3e 78%,#0c6b2a 100%);box-shadow:0 0 0 2px #a82a0a,0 2px 0 2px #ff9d7088,inset 0 -4px 6px #0a5a2390,0 0 16px #46e07750}
+#pkdex-v121-root [data-native-region=hoenn] .hc.closed .hc-lens{animation:hc-breathe 3.4s ease-in-out 1.2s infinite}
+#pkdex-v121-root [data-native-region=hoenn] .hc.thunk .hc-lens{animation:hc-glint .46s ease-out}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lens:hover{filter:brightness(1.12)}
+@keyframes hc-breathe{50%{filter:brightness(1.14);box-shadow:0 0 0 2px #a82a0a,0 2px 0 2px #ff9d7088,inset 0 -4px 6px #0a5a2390,0 0 26px #46e077b0}}
+@keyframes hc-glint{0%{filter:brightness(1)}30%{filter:brightness(1.7)}100%{filter:brightness(1)}}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lid-push{position:absolute;left:calc(48% - 40px);width:80px;top:calc(var(--dcy) + 44px);text-align:center;font:700 7px/1 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:2.6px;color:#a82a0a;text-shadow:0 1px 0 #ff9d7099}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lid-mark{position:absolute;right:26px;bottom:20px;font:italic 900 15px/1 Arial,"Helvetica Neue",sans-serif;letter-spacing:1.4px;color:#a82a0a;text-shadow:0 1px 0 #ff9d70;text-align:right}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lid-mark em{font-style:italic;text-transform:lowercase}
+#pkdex-v121-root [data-native-region=hoenn] .hc-lid-mark small{display:block;margin-top:4px;font:700 7px/1 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:2.4px;font-style:normal}
+/* 合拢时机身轻轻一沉 */
+#pkdex-v121-root [data-native-region=hoenn] .hc.thunk .hc-device{animation:hc-thunk .24s ease-out}
+@keyframes hc-thunk{0%{transform:none}32%{transform:translateY(2px) scale(.997)}100%{transform:none}}
+
+/* —— 屏幕的熄灭与启动 —— */
+#pkdex-v121-root [data-native-region=hoenn] .hc-boot{position:absolute;inset:0;z-index:8;display:grid;place-items:center;border-radius:5px;overflow:hidden;background:#0b0d10;opacity:0;visibility:hidden;pointer-events:none}
+#pkdex-v121-root [data-native-region=hoenn] .hc-boot:before{content:"";position:absolute;left:0;right:0;top:calc(50% - 1px);height:2px;background:#eafff0;box-shadow:0 0 14px 3px #9dffc0aa;opacity:0}
+#pkdex-v121-root [data-native-region=hoenn] .hc-boot:after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,#ffffff12 0,#fff0 36%)}
+#pkdex-v121-root [data-native-region=hoenn] .hc.closed .hc-boot,#pkdex-v121-root [data-native-region=hoenn] .hc.closing .hc-boot{opacity:1;visibility:visible}
+#pkdex-v121-root [data-native-region=hoenn] .hc.closing .hc-boot{animation:hc-off .24s ease-in both}
+#pkdex-v121-root [data-native-region=hoenn] .hc.closing .hc-boot:before{animation:hc-off-line .24s ease-in both}
+@keyframes hc-off{0%{opacity:0}55%{opacity:.9}100%{opacity:1}}
+@keyframes hc-off-line{0%{opacity:0;transform:scaleX(1)}30%{opacity:1;transform:scaleX(1)}100%{opacity:0;transform:scaleX(.02)}}
+#pkdex-v121-root [data-native-region=hoenn] .hc.opening .hc-boot{visibility:visible;animation:hc-boot 1.4s linear both}
+@keyframes hc-boot{0%,30%{opacity:1;background-color:#0b0d10}36%,84%{opacity:1;background-color:#fbeee2}100%{opacity:0;background-color:#fbeee2}}
+#pkdex-v121-root [data-native-region=hoenn] .hc.opening .hc-boot:before{animation:hc-on-line 1.4s linear both}
+@keyframes hc-on-line{0%,24%{opacity:0;transform:scaleX(.02)}30%{opacity:1;transform:scaleX(1)}36%{opacity:1;transform:scale(1,80)}40%,100%{opacity:0;transform:scale(1,80)}}
+#pkdex-v121-root [data-native-region=hoenn] .hc-boot-logo{position:relative;z-index:1;display:grid;justify-items:center;gap:5px;opacity:0;color:#c2410c;text-align:center}
+#pkdex-v121-root [data-native-region=hoenn] .hc.opening .hc-boot-logo{animation:hc-logo 1.4s linear both}
+@keyframes hc-logo{0%,38%{opacity:0;transform:scale(.94)}48%{opacity:1;transform:none}84%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+#pkdex-v121-root [data-native-region=hoenn] .hc-boot-logo i{width:34px;height:34px;border-radius:50%;border:3px solid #33363c;background:linear-gradient(180deg,#f65b23 0 44%,#33363c 44% 56%,#fff 56%);position:relative}
+#pkdex-v121-root [data-native-region=hoenn] .hc-boot-logo i:after{content:"";position:absolute;left:calc(50% - 6px);top:calc(50% - 6px);width:12px;height:12px;border-radius:50%;border:3px solid #33363c;background:#fff}
+#pkdex-v121-root [data-native-region=hoenn] .hc-boot-logo b{font:italic 900 20px/1 Arial,"Helvetica Neue",sans-serif;letter-spacing:1.6px}
+#pkdex-v121-root [data-native-region=hoenn] .hc-boot-logo b em{font-style:italic;text-transform:lowercase}
+#pkdex-v121-root [data-native-region=hoenn] .hc-boot-logo small{font:700 7px/1 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:2.6px;color:#b7754f}
+#pkdex-v121-root [data-native-region=hoenn] .hc-boot-bar{width:96px;height:4px;margin-top:3px;border-radius:2px;background:#f0c9ae;overflow:hidden}
+#pkdex-v121-root [data-native-region=hoenn] .hc-boot-bar em{display:block;height:100%;background:#e4572e;transform-origin:0 50%;transform:scaleX(0)}
+#pkdex-v121-root [data-native-region=hoenn] .hc.opening .hc-boot-bar em{animation:hc-load 1.4s linear both}
+@keyframes hc-load{0%,44%{transform:scaleX(0)}82%,100%{transform:scaleX(1)}}
+/* 启动时指示灯闪两下，底部六个键依次亮起 */
+#pkdex-v121-root [data-native-region=hoenn] .hc.opening .hc-led{animation:hc-blink .32s ease-in-out .34s 3}
+#pkdex-v121-root [data-native-region=hoenn] .hc.opening .hc-tabs button{animation:hc-key .42s ease-out both;animation-delay:calc(.6s + var(--k,0) * .055s)}
+#pkdex-v121-root [data-native-region=hoenn] .hc-tabs button:nth-child(2){--k:1}#pkdex-v121-root [data-native-region=hoenn] .hc-tabs button:nth-child(3){--k:2}#pkdex-v121-root [data-native-region=hoenn] .hc-tabs button:nth-child(4){--k:3}#pkdex-v121-root [data-native-region=hoenn] .hc-tabs button:nth-child(5){--k:4}#pkdex-v121-root [data-native-region=hoenn] .hc-tabs button:nth-child(6){--k:5}
+@keyframes hc-key{0%{filter:brightness(.55)}60%{filter:brightness(1.25)}100%{filter:brightness(1)}}
+#pkdex-v121-root [data-native-region=hoenn] .hc-note{display:flex;align-items:flex-start;justify-content:space-between;gap:15px;margin:14px calc(var(--hinge) + 6px) 0 24px;color:#98a1ab;font-size:10px;line-height:1.6}
+#pkdex-v121-root [data-native-region=hoenn] .hc-note b{font-weight:400;color:#e2a27f}
+
+/* —— 3. 屏幕里的原版页面：只调高度与滚动，不改内容 —— */
+#pkdex-v121-root [data-native-region=hoenn] [data-p=bag]{height:100%;padding:8px!important}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=bag] .bag{height:100%;min-height:0;display:flex;flex-direction:column}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=bag] .pockets{flex:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=bag] .pockets button{display:flex;flex-direction:column;justify-content:center;gap:2px;padding:5px 2px;min-width:0;min-height:39px;font-size:11px;line-height:1.4}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=bag] .items{flex:1;min-height:0;max-height:none!important;overscroll-behavior:contain;touch-action:pan-y;overflow:auto}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex]{height:100%;padding:8px!important}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex].pane.on{display:flex!important;flex-direction:column}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-bar{flex:none;flex-wrap:nowrap}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-bar input{min-width:90px;font-size:12px;min-height:32px}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-bar input:focus{border-color:#f0803c}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .seg{flex:none;display:flex;flex-wrap:nowrap}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .seg button{font-size:11px;min-height:31px;padding:5px 7px;white-space:nowrap}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-wrap{flex:1;min-height:0;gap:8px}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-grid{grid-template-columns:repeat(auto-fill,minmax(60px,1fr));grid-auto-rows:minmax(104px,auto);align-content:start;align-items:stretch;height:100%;min-height:0;max-height:none!important;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .cell{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:14px 56px minmax(15px,auto);gap:2px;align-content:start;justify-items:center;min-width:0;min-height:104px;height:auto!important;max-height:none;padding:4px 3px 6px}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .cell>.no{width:100%;min-width:0;line-height:14px;padding-left:2px}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .cell>img:not(.own){grid-row:2;width:56px;max-width:100%;height:56px;object-fit:scale-down;margin:0 auto}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .cell>.nm{grid-row:3;width:100%;min-width:0;min-height:15px;font-size:11px;line-height:1.35;letter-spacing:0;white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .cell>.own{margin:0}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .cell.sel{border-color:#f0803c;box-shadow:0 0 0 2px #f0803c40}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-info{width:236px;align-self:stretch;position:static;max-height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border-color:#f3c9ac}
+/* 动画里屏幕上是纯色底衬着宝可梦：底色跟着第一属性走 */
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .di-pic{height:128px;border-radius:9px;border:2px solid #ffffff;background:#dff0d6;background:color-mix(in srgb,var(--hc-tint,#8fcf7c) 34%,#ffffff);box-shadow:0 0 0 1px #d9dfd6,inset 0 -18px 22px #ffffff55}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=dex].detail-page .dex-wrap{overflow:auto;overscroll-behavior:contain}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=aff]{padding:8px!important}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=tr]{padding:8px!important}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=map]{height:100%;padding:0!important}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=map].on{display:flex!important;flex-direction:column}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=map] .map-wrap{flex:1;min-height:0;overflow:hidden}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=map] .map-fr{width:100%;height:100%!important;min-height:0;display:block}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=map] .map-loc,#pkdex-v121-root [data-native-region=hoenn] [data-p=map] .map-tip{flex:none;font-size:9px;padding:4px 7px}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=near]{min-height:100%;padding:3px!important}
+#pkdex-v121-root [data-native-region=hoenn] [data-p=near] iframe{width:100%!important;max-width:100%}
+
+/* 桌面宽度下屏幕约 460px，原版徽章架会折成两排；这里保持一排八枚。 */
+@media(min-width:621px){
+ #pkdex-v121-root [data-native-region=hoenn] [data-badge-collections] .badges.badge-rack{grid-template-columns:repeat(8,minmax(0,1fr))!important;gap:4px!important;padding:6px!important}
+ #pkdex-v121-root [data-native-region=hoenn] [data-badge-collections] .badge-rack .bdg{min-height:60px;padding:3px 1px 4px!important}
+ #pkdex-v121-root [data-native-region=hoenn] [data-badge-collections] .badge-rack .bdg img,#pkdex-v121-root [data-native-region=hoenn] [data-badge-collections] .badge-empty-shape{width:36px!important;height:36px!important}
+}
+
+/* —— 4. 中等宽度：转盘和侧栏收窄一点 —— */
+@media(max-width:740px){
+ #pkdex-v121-root [data-native-region=hoenn] .hc{--dial:156px;--keys:36px;--lead:96px;--top-h:46px;--bot-h:56px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-mini{display:none}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs{gap:4px}
+ /* 屏幕变窄后键也跟着变窄：去掉小灯，选中的键改用绿色图标表示 */
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs button{font-size:11px;gap:3px;padding:4px 3px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs button:before{display:none}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs svg{width:13px;height:13px;margin-left:0}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs button[aria-selected=true] svg{stroke:#6dea92}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-info{width:200px}
+}
+
+/* —— 5. 手机宽度：仍然横放，转盘在左、屏幕在右，各部分按比例缩小 —— */
+@media(max-width:620px){
+ #pkdex-v121-root [data-native-region=hoenn] .hc{--top-h:30px;--bot-h:46px;--dial:clamp(68px,20vw,120px);--keys:8px;--hinge:16px;--gap:6px;--lead:calc(var(--dial) * .62);--persp:3200px;
+  --ov:.2;--lift:5px;--bz:5px;--col:6px;--neck:9px;--led:9px;--grn:26px;--ax:.57;--ay:.82;--shape:calc(var(--dial) * .95) 12px 12px calc(var(--dial) * .95) / 34% 12px 12px 34%;padding-top:18px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-device{margin:0 calc(var(--hinge) - 2px) 0 calc(var(--dial) * var(--ov) + 3px)}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-top{padding:0 10px 0 var(--lead);gap:6px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-top:after{left:var(--lead);right:10px;top:4px;height:2px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-word{font-size:14px;letter-spacing:.8px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-zh{font-size:9px;letter-spacing:1px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-counts{gap:3px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-counts span{padding:0 4px;font-size:8px;gap:3px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-counts b{font-size:11px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-keys,#pkdex-v121-root [data-native-region=hoenn] .hc-bar{display:none}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-green{border-width:3px}
+ #pkdex-v121-root [data-native-region=hoenn] .c-bezel{border-radius:0 10px 10px 0}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-frame{border-width:2px;border-radius:7px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-dial{padding:2px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-core{border-width:4px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-dial-line{top:calc(50% - 2.5px);height:5px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-half svg{width:11px;height:11px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs{gap:3px;grid-template-columns:repeat(6,minmax(0,1fr))}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs button{flex-direction:column;gap:0;min-height:36px;padding:3px 1px 2px;border-radius:9px;font-size:9px;letter-spacing:0;border-width:1.5px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs button:before{display:block;left:auto;right:3px;top:3px;margin:0;width:4px;height:4px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs svg{margin:0;width:13px;height:13px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs button[aria-selected=true] svg{stroke:currentColor}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-latch{left:60%;top:-10px;width:46px;height:13px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-latch i{left:10px;right:10px;top:4px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-lid-groove{inset:6px 8px 6px 6px;border-radius:calc(var(--dial) * .88) 7px 7px calc(var(--dial) * .88) / 34% 7px 7px 34%}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-lid-vents{right:14px;top:14px;gap:3px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-lid-vents i{width:14px;height:4px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-lens{left:calc(52% - 24px);top:calc(var(--dcy) - 26px);width:48px;height:48px;border-width:7px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-lid-push{left:calc(52% - 40px);top:calc(var(--dcy) + 30px);font-size:6px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-lid-mark{right:14px;bottom:10px;font-size:11px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-lid-mark small{font-size:6px;margin-top:3px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-boot-logo i{width:26px;height:26px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-boot-logo b{font-size:15px}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-note{margin:10px 20px 0 8px;font-size:9px}
+ /* 屏幕变矮了：格子、间距收紧一点，多露出几行 */
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex],#pkdex-v121-root [data-native-region=hoenn] [data-p=bag],#pkdex-v121-root [data-native-region=hoenn] [data-p=aff],#pkdex-v121-root [data-native-region=hoenn] [data-p=tr]{padding:5px!important}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-bar{gap:4px;margin-bottom:5px}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-bar input{min-height:28px;min-width:60px;padding-top:3px;padding-bottom:3px}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .seg button{padding:3px 5px;font-size:10px;min-height:27px}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-grid{grid-template-columns:repeat(auto-fill,minmax(54px,1fr));grid-auto-rows:minmax(80px,auto);gap:4px}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .cell{grid-template-rows:12px 42px minmax(14px,auto);min-height:80px;padding:3px 2px 4px}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .cell>.no{line-height:12px}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .cell>img:not(.own){width:42px;height:42px}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .cell>.nm{font-size:10px}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-info{width:auto;border-color:var(--line,#dfe4dc)}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .di-pic{height:96px}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=bag] .pockets button{min-height:30px;padding:2px 1px;font-size:10px}
+ /* 地图页面是按较宽的窗口设计的：先按 1.5 倍大小排版，再整体缩小放进屏幕，按钮才不会挤在一起 */
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=map] .map-tip,#pkdex-v121-root [data-native-region=hoenn] [data-p=map] .map-loc{display:none}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=map] .map-fr{width:150%!important;max-width:none;height:150%!important;transform:scale(.66667);transform-origin:0 0}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=aff] .aff-list{grid-template-columns:1fr}
+}
+@media(max-width:350px){
+ #pkdex-v121-root [data-native-region=hoenn] .hc-zh{display:none}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs{grid-template-columns:repeat(5,minmax(0,1fr)) minmax(0,1.3fr)}
+ #pkdex-v121-root [data-native-region=hoenn] .hc-tabs button{font-size:8.5px;padding:3px 0 2px}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=bag] .pockets button{font-size:9px}
+ #pkdex-v121-root [data-native-region=hoenn] [data-p=dex] .dex-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:reduce){
+ #pkdex-v121-root [data-native-region=hoenn] .hc,#pkdex-v121-root [data-native-region=hoenn] .hc *{transition-duration:.01s!important;animation:none!important}
+}

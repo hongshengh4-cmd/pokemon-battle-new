@@ -4,7 +4,7 @@ import '../src/data/name-aliases.js?v=name-alias-v1';
 import '../src/engine/name-policy.js?v=seven-tier-v71&moves=move-alias-v1&names=name-alias-v1';
 import {COMMAND_BUILD} from './command-version.mjs?v=kanto-crown-v72';
 import {resolveTrainerAI,resolveNpcTier,TIER_WIRING_BUILD,STORY_AI_PROMPT,STORY_MECHANIC_PROMPT,AI_BUILD} from '../src/ai/profile.mjs?v=npc-tier-wiring-v1&cmd=kanto-crown-v72';
-import {applyRosterAuthority,rosterReportText,ROSTER_AUTHORITY_BUILD} from './roster-authority.mjs?v=worldbook-roster-v1';
+import {applyRosterAuthority,rosterReportText,ROSTER_AUTHORITY_BUILD} from './roster-authority.mjs?v=worldbook-roster-v2-stage';
 import {localSprite,shinySprite,installSpriteRecovery,recoverSprite} from './sprite-recovery.js?v=1.3.31';
 import * as K from './kanto-data.js?v=20261117-chain-timeline-v1';
 import '../src/engine/field-environment.js?v=20261118-field-interactions-v1';
@@ -164,15 +164,69 @@ function localizedAbility(value) {
   const key = W.PKMNormalAbility.abilityKey(value);
   return (key && ZH?.abilities?.[key]) || value;
 }
-function selectSpeciesAbility(name, current = null, random = Math.random) {
+/* evo-ability-slot-v1：进化前后的特性按栏位对应。
+ *   普通特性1 → 普通特性1，普通特性2 → 普通特性2（进化型只有一个普通特性时落到普通特性1），隐藏特性 → 隐藏特性。
+ *   例：毒刺的尼多力诺 → 毒刺的尼多王；活力（隐藏）的尼多力诺 → 强行（隐藏）的尼多王。
+ * 以前只判断“旧特性在新物种里合不合法”，不合法就在普通特性里重新随机，隐藏特性一进化就丢了。
+ * 物种表的 abilities 顺序固定为：普通栏位在前，隐藏 / 特殊在后（ability-random.js 的约定）。 */
+const EVO_ABILITY_BUILD='evo-ability-slot-v1';
+const plainId = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+let PREVO_LOCAL = null;
+function prevoOf(id) {
+  id = plainId(id); if (!id) return '';
+  const dex = ABILITY_DEX?.[id]?.prevo; if (dex) return plainId(dex);
+  if (!PREVO_LOCAL) {
+    // 内嵌的进化表（等级 / 道具 / 特殊道具）反查进化前；表还没初始化完就先不缓存，下次再建。
+    const map = Object.create(null);
+    try { for (const table of [LEVEL_EVOLUTIONS, LEVEL_EVOLUTIONS_52POKE_ADD, DIRECT_ITEM_EVOLUTIONS, SPECIAL_ITEM_EVOLUTIONS]) for (const [from, edges] of Object.entries(table || {})) for (const e of edges || []) if (e?.to && !e?.conditions?.side && !map[plainId(e.to)]) map[plainId(e.to)] = plainId(from); PREVO_LOCAL = map; } catch (_) { return map[id] || ''; }
+  }
+  return PREVO_LOCAL[id] || '';
+}
+// 进化家族的最初形态（杰尼龟 / 卡咪龟 / 水箭龟 → squirtle），给阵容校对判断“是不是同一只”。
+function evoFamilyRoot(id) { let cur = plainId(speciesId(id) || id); for (let i = 0; i < 4 && cur; i++) { const p = prevoOf(cur); if (!p || p === cur) break; cur = p; } return cur; }
+function abilitySlots(name) {
+  const id = speciesId(name) || plainId(name), row = speciesAbilityRow(name, id);
+  const local = Array.isArray(row?.abilities) ? row.abilities : [];
+  const dex = Array.isArray(ABILITY_DEX?.[id]?.abilities) ? ABILITY_DEX[id].abilities : [];
+  const list = (local.length ? local : dex).filter(v => typeof v === 'string' && v.trim());
+  return { id, list, normal: W.PKMNormalAbility.dualNormalIds.has(plainId(id)) ? 2 : 1 };
+}
+function abilitySlotOf(name, current) {
+  const { list, normal } = abilitySlots(name); if (!list.length) return null;
+  const hit = W.PKMNormalAbility.findLegal(current, list, ZH?.abilities || {}); if (!hit) return null;
+  const i = list.indexOf(hit);
+  return i < 0 ? null : i < normal ? String(i) : 'H';
+}
+function abilityAtSlot(name, slot) {
+  const { list, normal } = abilitySlots(name); if (!list.length) return null;
+  if (slot === 'H') return list[normal] || list[0];
+  return slot === '1' && normal === 2 && list[1] ? list[1] : list[0];
+}
+// from：明确知道的进化前物种（脚本结算的进化）；不知道时沿进化链往回找“这个特性属于哪一个进化前形态”。
+function inheritedAbility(target, current, from = null) {
+  if (!current) return null;
+  const chain = []; if (from) chain.push(from);
+  let cur = plainId(speciesId(target) || target);
+  for (let i = 0; i < 3; i++) { const p = prevoOf(cur); if (!p || p === cur) break; chain.push(p); cur = p; }
+  for (const source of chain) {
+    const slot = abilitySlotOf(source, current); if (!slot) continue;
+    const next = abilityAtSlot(target, slot); if (next) return localizedAbility(next);
+  }
+  return null;
+}
+function selectSpeciesAbility(name, current = null, random = Math.random, from = null) {
   const id = speciesId(name), row = speciesAbilityRow(name, id);
   const local = Array.isArray(row?.abilities) ? row.abilities : [];
   const dex = Array.isArray(ABILITY_DEX?.[id]?.abilities) ? ABILITY_DEX[id].abilities : [];
   const zh = ZH?.abilities || {};
+  // 脚本结算的进化：先按进化前的栏位对应，再谈“合不合法”。
+  if (from && current) { const mapped = inheritedAbility(name, current, from); if (mapped) return mapped; }
   const localKeep = W.PKMNormalAbility.findLegal(current, local, zh);
   if (localKeep) return localizedAbility(localKeep);
   const dexKeep = W.PKMNormalAbility.findLegal(current, dex, zh);
   if (dexKeep) return localizedAbility(dexKeep);
+  // 剧情直接改了物种（没有经过脚本进化）：旧特性属于某个进化前形态时同样按栏位对应，而不是重新随机。
+  if (current && (local.length || dex.length)) { const mapped = inheritedAbility(name, current, null); if (mapped) return mapped; }
   const tokens = W.PKMNormalAbility.tokens(current);
   // Before the external dex finishes loading, preserve an unresolved Latin-name
   // record rather than replacing a possibly legal English selection prematurely.
@@ -823,6 +877,19 @@ function emptySlot(n) {
     stats_meta: { ivs: { hp: null, atk: null, def: null, spa: null, spd: null, spe: null }, evs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }, ev_level: 0 }, hp: null, maxHp: null, status: null, pp: null, exp: null, ball: null, met: null, notes: null };
 }
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+/* badge-hints-v1：橘子群岛四枚、丰缘八枚。名字与 badge-records.mjs 的名录一致。 */
+const BADGE_HINTS_BUILD='badge-hints-v1';
+function orangeBadgeNames(){return ['樱花徽章','白浪徽章','轮宝徽章','琉璃徽章'];}
+function hoennBadgeNames(){return ['丰缘岩石徽章','拳击徽章','电力徽章','烈焰徽章','天秤徽章','白羽徽章','心灵徽章','雨滴徽章'];}
+function canonicalOrangeBadge(b){
+  if(typeof b!=='string')return b;
+  const s=b.trim().replace(/\s+/g,''),map={珊瑚眼徽章:'樱花徽章',珊瑚之眼徽章:'樱花徽章',海红宝石徽章:'白浪徽章',海洋红宝石徽章:'白浪徽章',钉贝徽章:'轮宝徽章',尖贝徽章:'轮宝徽章',翡翠星徽章:'琉璃徽章',翡翠之星徽章:'琉璃徽章'};
+  return map[s]||b;
+}
+function extraBadgeCountText(badges,sep){
+  const list=Array.isArray(badges)?badges:[],o=orangeBadgeNames().filter(n=>list.includes(n)).length,h=hoennBadgeNames().filter(n=>list.includes(n)).length;
+  return (o?`${sep}橘子 ${o}/4`:'')+(h?`${sep}丰缘 ${h}/8`:'');
+}
 function canonicalJohtoBadge(b){
   if(typeof b==='number'&&Number.isInteger(b)&&b>=9&&b<=16)return K.JOHTO_BADGES[b-9];
   if(typeof b==='string'){const s=b.trim();if(/^(?:9|1[0-6])$/.test(s))return K.JOHTO_BADGES[Number(s)-9];if(K.JOHTO_BADGES.includes(s))return s;return K.JOHTO_BADGE_ALIASES[s]||b;}
@@ -856,8 +923,8 @@ function normalize(pkm) {
   if (!isObj(pl.bag)) pl.bag = {};
   if (!Array.isArray(pl.badges)) pl.badges = [];
   const johtoSeen=new Set();
-  pl.badges=pl.badges.map(canonicalJohtoBadge).filter(b=>{
-    if(typeof b!=='string'||!K.JOHTO_BADGES.includes(b))return true;
+  pl.badges=pl.badges.map(canonicalJohtoBadge).map(canonicalOrangeBadge).filter(b=>{
+    if(typeof b!=='string'||!(K.JOHTO_BADGES.includes(b)||orangeBadgeNames().includes(b)))return true;
     if(johtoSeen.has(b))return false;johtoSeen.add(b);return true;
   });
   if (!isObj(pl.honors)) pl.honors = { leagueChampion: false, regionalChampion: false };
@@ -1296,7 +1363,7 @@ function followStateLine(pkm,mons){
 function summaryText(pkm) {
   const pl = pkm.player, lines = [];
   const title = pl.title || K.TITLES.find(([n]) => (pl.reputation || 0) >= n)[1];
-  lines.push(`训练家：${pl.name || userName()}${pl.gender ? '（' + pl.gender + '）' : ''}｜模式：${pkm.world.mode || '—'}｜金钱 ${pl.money} 元｜声望 ${pl.reputation}（${title}）｜徽章 关都 ${pl.badges.filter(b=>K.BADGES.slice(0,8).includes(b)).length}/8、城都 ${pl.badges.filter(b=>K.JOHTO_BADGES.includes(b)).length}/8${pl.badges.length ? '：' + pl.badges.join('、') : ''}；首次赢得道馆徽章由桥接器奖励 1000 声望并自动写入，不得重复增加。`);
+  lines.push(`训练家：${pl.name || userName()}${pl.gender ? '（' + pl.gender + '）' : ''}｜模式：${pkm.world.mode || '—'}｜金钱 ${pl.money} 元｜声望 ${pl.reputation}（${title}）｜徽章 关都 ${pl.badges.filter(b=>K.BADGES.slice(0,8).includes(b)).length}/8、城都 ${pl.badges.filter(b=>K.JOHTO_BADGES.includes(b)).length}/8${extraBadgeCountText(pl.badges,'、')}${pl.badges.length ? '：' + pl.badges.join('、') : ''}；经对战界面首次赢下道馆战时，徽章和 1000 声望由桥接器写入（战斗结果里会写明“获得××徽章”），不得重复增加；战斗结果里没有写明、或靠比试项目／剧情授予拿到的徽章（如橘子群岛的樱花、白浪、轮宝徽章），由你按《变量规则》在拿到的那条回复里写入 /pkm/player/badges。`);
   if (pkm.world.protagonist === '智子') lines.push('主角身份：本存档扮演智子（小智的性转版少女，档案见《人物档案·智子》）；提及主角时使用智子的姓名与女性代词，不要误写为男性或称作小智。');
   else if (pkm.world.ashNpc === '智子') lines.push('同行设定：与你同行的小智由智子担任（小智的性转版少女，档案见《人物档案·智子》）；她是独立 NPC，姓名与女性代词按智子设定使用，不要误写为男性或称作小智。');
   const earnedHonors=Object.entries(FRIENDSHIP_HONOR_REWARDS).filter(([key])=>pkm.player.honors?.[key]).map(([,v])=>v.label);if(earnedHonors.length)lines.push('已获冠军荣誉：'+earnedHonors.join('、')+'（不可重复领取亲密值奖励）');
@@ -3337,7 +3404,7 @@ function dexTrainer(pkm, st) {
   return `<div class="st-grid"><div><b>训练家</b>${esc(pl.name || userName())}${pl.gender ? '（' + esc(pl.gender) + '）' : ''}</div><div><b>模式</b>${esc(st.模式 || pkm.world.mode || '—')}</div>
     <div><b>称号</b>${esc(title)}</div><div><b>声望</b>${esc(pl.reputation)}</div><div><b>金钱</b>${esc(pl.money)} 元</div><div><b>阶段</b>${esc(st.阶段 || '—')}</div>
     <div style="grid-column:1/-1"><b>剧情</b>${esc(st.剧情 || '—')}</div>${st.在场 ? `<div style="grid-column:1/-1"><b>在场</b>${esc(st.在场)}</div>` : ''}</div>
-    <div class="badges">${K.BADGES.map(b => `<span class="badge ${pl.badges.includes(b) ? 'on' : ''}" title="${esc(b)} · ${esc(K.BADGE_GYM[b])}" style="background:${K.BADGE_COLORS[b]}">${esc(b[0])}</span>`).join('')}<span class="muted" style="align-self:center;font-size:12px">关都 ${pl.badges.filter(b=>K.BADGES.slice(0,8).includes(b)).length}/8 · 城都 ${pl.badges.filter(b=>K.JOHTO_BADGES.includes(b)).length}/8</span></div>
+    <div class="badges">${K.BADGES.map(b => `<span class="badge ${pl.badges.includes(b) ? 'on' : ''}" title="${esc(b)} · ${esc(K.BADGE_GYM[b])}" style="background:${K.BADGE_COLORS[b]}">${esc(b[0])}</span>`).join('')}<span class="muted" style="align-self:center;font-size:12px">关都 ${pl.badges.filter(b=>K.BADGES.slice(0,8).includes(b)).length}/8 · 城都 ${pl.badges.filter(b=>K.JOHTO_BADGES.includes(b)).length}/8${extraBadgeCountText(pl.badges,' · ')}</span></div>
     ${party.length ? party.map(s => `<div class="mon-row">${spriteImg(s.species || s.name, { shiny: s.shiny })}<div class="grow">${monLine(s, pkm)}<small>${esc((s.moves || []).filter(Boolean).join(' / ') || '—')}${s.hp != null && s.maxHp ? ` · HP ${s.hp}/${s.maxHp}` : ''}</small>${hpBar(s)}</div></div>`).join('') : '<div class="empty">还没有宝可梦。</div>'}
     ${canHealAtCenter(pkm)?'<div class="pk-note"><button type="button" class="blue" data-center-heal="1">宝可梦中心 · 治疗全队</button> 恢复 HP、状态与 PP，不消耗物品。</div>':''}<div class="pk-note">队伍管理、换首发、跟随：点右下角的精灵球。</div>`;
 }
@@ -8129,14 +8196,67 @@ function battleGearOptionsFor(mon,pkm){
  const species=speciesId(mon.species||mon.name);
  return api.availableFor({...mon,species},pkm?.player?.bag||{},moveIdOf);
 }
+/* held-unify-v1：携带道具与四种战斗系统合并到同一处。
+ *   · 携带道具：背包里所有能携带的道具都可以直接在详情页给宝可梦带上 / 取下（以前只能把道具拖到跟随中的宝可梦身上）。
+ *   · 超级进化石、Ｚ纯晶就是携带道具：带上即可在对战里发动，不再另开一栏。
+ *   · 极巨化、太晶化不占携带位：背包里有「极巨腕带」/「太晶珠」时，在同一栏里给这只宝可梦指定。
+ *   · 一只宝可梦同一时间只指定一种战斗系统（对战引擎的规则）。
+ * 存档格式不变：普通道具写 item；进化石 / 纯晶写 battleGear{kind:'mega'|'z',…}；极巨 / 太晶写 battleGear{kind:'dynamax'|'tera',…}，
+ * src/engine/gear-resolve.js 原本就能读这四种。 */
+const HELD_UNIFY_BUILD='held-unify-v1';
+// 官方简中名（如“电Ｚ”）也认作Ｚ纯晶 / 进化石，避免背包里写的是官方名时被当成普通道具。
+try{const g=globalThis.PKMBattleGear;for(const z of g?.DATA?.zCrystals||[]){const zh=HELD_ITEM_ZH_BY_ID[z.itemId];if(zh&&!z.aliases.includes(zh))z.aliases.push(zh);}for(const f of g?.DATA?.megaForms||[]){const zh=HELD_ITEM_ZH_BY_ID[f.stoneId];if(zh&&!f.aliases.includes(zh))f.aliases.push(zh);}}catch(_){}
+const MECH_DEVICE_ALIASES={dynamax:['极巨腕带','極巨腕帶','极巨化腕带','极巨手环','极巨腕环','Dynamax Band'],tera:['太晶珠','太晶寶珠','太晶宝珠','太晶球','Tera Orb']};
+const mechDeviceKey=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/[\s·・\-_]/g,'');
+function mechDeviceInBag(bag,kind){const names=(MECH_DEVICE_ALIASES[kind]||[]).map(mechDeviceKey);return Object.keys(bag||{}).find(k=>Number(bag[k])>0&&names.includes(mechDeviceKey(k)))||'';}
+const TERA_TYPE_ZH=[['Normal','一般'],['Fire','火'],['Water','水'],['Electric','电'],['Grass','草'],['Ice','冰'],['Fighting','格斗'],['Poison','毒'],['Ground','地面'],['Flying','飞行'],['Psychic','超能力'],['Bug','虫'],['Rock','岩石'],['Ghost','幽灵'],['Dragon','龙'],['Dark','恶'],['Steel','钢'],['Fairy','妖精']];
+const teraTypeZh=t=>(TERA_TYPE_ZH.find(x=>x[0]===t)||[])[1]||t||'';
+function hasGmaxForm(sid){return !!(sid&&ABILITY_DEX?.[sid+'gmax']);}
+function ordinaryHeldChoices(mon,pkm,sid){
+ const api=globalThis.PKMBattleGear,bag=pkm?.player?.bag||{},out=[],seen=new Set();
+ for(const [name,n] of Object.entries(bag)){
+  if(!(Number(n)>0))continue;
+  if(api){const st=api.megaStoneForItem(name,sid),zc=api.zCrystalByItem(name);if(st||(zc&&api.hasZMove(mon?.moves,zc.type,moveIdOf)))continue;} // 进化石 / 纯晶在上面那一组
+  const id=heldItemId(name);if(!id||!SUPPORTED_HELD_ITEM_IDS.has(id)||seen.has(id))continue;
+  const inert=!!(api&&((api.DATA?.megaForms||[]).some(x=>x.stoneId===id)||(api.DATA?.zCrystals||[]).some(x=>x.itemId===id))); // 别的宝可梦的进化石 / 没有同属性招式的纯晶：能带，但发动不了
+  seen.add(id);out.push({name,id,count:Number(n),inert});
+ }
+ return out;
+}
+function heldSummary(mon){
+ const api=globalThis.PKMBattleGear,gear=mon?.battleGear,sid=speciesId(mon?.species||mon?.name);
+ const held=String(gear?.itemName||mon?.item||'').trim();let mech='';
+ if(gear?.kind==='mega'){const form=api?.formForSpecies(sid,gear.form);mech=`超级进化（${form?.name||gear.form||'形态未定'}）`;}
+ else if(gear?.kind==='z'){mech=`Ｚ招式（${teraTypeZh(gear.type)}）`;}
+ else if(gear?.kind==='dynamax'){mech=(gear.form==='gmax'||gear.dynamaxForm==='gmax'||gear.gmax===true)&&hasGmaxForm(sid)?'超极巨化':'极巨化';}
+ else if(gear?.kind==='tera'){mech=`太晶化（${teraTypeZh(gear.teraType||gear.type)}）`;}
+ else if(mon?.item&&api){const stone=api.megaStoneForItem(mon.item,sid),crystal=api.zCrystalByItem(mon.item);
+  if(stone&&stone!=='generic')mech=`超级进化（${stone.name}）`;
+  else if(stone==='generic')mech='超级进化（请重新选择对应的形态）';
+  else if(crystal&&api.hasZMove(mon.moves,crystal.type,moveIdOf))mech=`Ｚ招式（${teraTypeZh(crystal.type)}）`;}
+ return {held,mech};
+}
 function battleGearMarkup(mon,pkm,index){
- const choices=battleGearOptionsFor(mon,pkm),gear=mon.battleGear;
- let current='尚未装备战斗机制道具';
- if(!gear&&mon.item){const sid=speciesId(mon.species||mon.name),legacyMega=globalThis.PKMBattleGear?.megaStoneForItem(mon.item,sid),legacyZ=globalThis.PKMBattleGear?.zCrystalByItem(mon.item);if(legacyMega&&legacyMega!=='generic')current=`已携带：${mon.item} · ${legacyMega.name}`;else if(legacyMega==='generic')current=`已携带：${mon.item} · 请选择对应的超级形态`;else if(legacyZ&&globalThis.PKMBattleGear?.hasZMove(mon.moves,legacyZ.type,moveIdOf))current=`已携带：${mon.item} · ${legacyZ.name}`;}
- if(gear?.kind==='mega'){const form=globalThis.PKMBattleGear?.formForSpecies(speciesId(mon.species||mon.name),gear.form);current=`${gear.itemName||'超级进化石'} · ${form?.name||gear.form||'超级进化'}`;}
- else if(gear?.kind==='z'){const crystal=globalThis.PKMBattleGear?.DATA.zCrystals.find(x=>x.type===gear.type);current=`${gear.itemName||crystal?.name||'Ｚ纯晶'} · Ｚ招式`;} 
- const opts=choices.map(c=>{const n=Number(pkm.player.bag?.[c.itemName])||0,stock=n>0?`背包 ${n}`:(mon.item===c.itemName?'当前携带':'');return `<option value="${esc(encodeURIComponent(JSON.stringify(c)))}">${esc(c.label)}${stock?`（${stock}）`:''}</option>`;}).join('');
- return `<section class="detail-section battle-gear"><h5 class="section-title">战斗系统装备</h5><div class="battle-gear-current">${esc(current)}</div><div class="battle-gear-controls"><select data-gear-select ${choices.length?'':'disabled'} aria-label="选择兼容的超级进化石或Z纯晶"><option value="">${choices.length?'选择可用装备…':'没有兼容且在背包中的装备'}</option>${opts}</select><button type="button" class="action primary" data-op="gear-equip" data-i="${index}" ${choices.length?'':'disabled'}>装备</button>${gear?`<button type="button" class="action" data-op="gear-remove" data-i="${index}">卸下</button>`:''}</div><small class="battle-gear-note">超级进化只列出战斗引擎有对应形态的宝可梦；Ｚ纯晶只在有同属性招式时可装备。装备占用携带道具位，替换时道具会放回背包。</small></section>`;
+ const sid=speciesId(mon.species||mon.name),bag=pkm?.player?.bag||{},gear=mon.battleGear;
+ const stones=battleGearOptionsFor(mon,pkm),plain=ordinaryHeldChoices(mon,pkm,sid),now=heldSummary(mon);
+ const stoneOpts=stones.map(c=>{const n=Number(bag?.[c.itemName])||0,stock=n>0?`背包 ${n}`:(mon.item===c.itemName?'当前携带':'');return `<option value="g:${esc(encodeURIComponent(JSON.stringify(c)))}">${esc(c.label)}${stock?`（${stock}）`:''}</option>`;}).join('');
+ const plainOpts=plain.map(c=>`<option value="h:${esc(encodeURIComponent(c.name))}">${esc(c.name)}（背包 ${c.count}${c.inert?' · 这只宝可梦发动不了':''}）</option>`).join('');
+ const any=stones.length+plain.length>0;
+ const band=mechDeviceInBag(bag,'dynamax'),orb=mechDeviceInBag(bag,'tera');
+ const curDev=gear?.kind==='dynamax'?((gear.form==='gmax'||gear.dynamaxForm==='gmax'||gear.gmax===true)&&hasGmaxForm(sid)?'gmax':'dynamax'):gear?.kind==='tera'?'tera:'+(gear.teraType||gear.type||''):'';
+ const opt=(v,label)=>`<option value="${esc(v)}"${v===curDev?' selected':''}>${esc(label)}</option>`;
+ let devOpts='';
+ if(band||gear?.kind==='dynamax'){devOpts+=opt('dynamax','极巨化（极巨腕带）');if(hasGmaxForm(sid))devOpts+=opt('gmax','超极巨化（极巨腕带）');}
+ if(orb||gear?.kind==='tera')devOpts+=TERA_TYPE_ZH.map(([t,zh])=>opt('tera:'+t,`太晶化 · ${zh}（太晶珠）`)).join('');
+ const hasDev=!!devOpts;
+ const itemGear=gear&&(gear.kind==='mega'||gear.kind==='z');
+ return `<section class="detail-section battle-gear"><h5 class="section-title">携带道具 · 战斗系统</h5>`+
+  `<div class="battle-gear-current">携带：${esc(now.held||'无')}${now.mech?` · 战斗系统：${esc(now.mech)}`:''}</div>`+
+  `<div class="battle-gear-controls"><select data-held-select ${any?'':'disabled'} aria-label="选择要携带的道具"><option value="">${any?'从背包选择要携带的道具…':'背包里没有可携带的道具'}</option>${stoneOpts?`<optgroup label="超级进化石 / Ｚ纯晶（带上即可发动）">${stoneOpts}</optgroup>`:''}${plainOpts?`<optgroup label="携带道具">${plainOpts}</optgroup>`:''}</select>`+
+  `<button type="button" class="action primary" data-op="held-set" data-i="${index}" ${any?'':'disabled'}>携带</button>${now.held?`<button type="button" class="action" data-op="held-clear" data-i="${index}">取下</button>`:''}</div>`+
+  `<div class="battle-gear-controls" style="margin-top:6px"><select data-mech-select ${hasDev?'':'disabled'} aria-label="极巨化或太晶化"><option value="">${hasDev?(itemGear?'（当前用进化石 / 纯晶）改用极巨化、太晶化…':'不使用极巨化 / 太晶化'):'极巨化 / 太晶化：背包里需要有极巨腕带或太晶珠'}</option>${devOpts}</select>`+
+  `<button type="button" class="action" data-op="mech-set" data-i="${index}" ${hasDev?'':'disabled'}>设定</button></div>`+
+  `<small class="battle-gear-note">超级进化石、Ｚ纯晶就是携带道具，带上后进入对战即可发动（进化石只列出本宝可梦有对应形态的；Ｚ纯晶需要有同属性招式）。极巨化、太晶化不占携带位，靠背包里的极巨腕带、太晶珠发动。一只宝可梦同一时间只能指定一种战斗系统；换下来的道具会放回背包。</small></section>`;
 }
 const EFFORT_LABELS={hp:'HP',atk:'攻击',def:'防御',spa:'特攻',spd:'特防',spe:'速度'};
 function effortValues(mon){const raw=mon?.stats_meta?.evs||{},out={};for(const k of K.STAT_KEYS)out[k]=Math.max(0,Math.min(252,Math.floor(Number(raw[k])||0)));return out;}
@@ -8250,7 +8370,8 @@ function panelDetailMarkup(pkm) {
   if(!hasMon(s)){panelSelection=null;return empty+panelAudioSettings();}
   const where=selection.scope==='party'?'party':'box',hp=panelHpInfo(s),status=panelStatusText(s,hp);
   const species=zhSpecies(speciesId(s.species||s.name))||s.species||s.name||'—',gender=PKMGender.label(s.gender);
-  const itemHtml=s.item?`<span title="${esc(s.item)}">${itemIcon(s.item).replace('class="pk-item"','class="pk-item held-img"')} ${esc(s.item)}</span>`:'无';
+  const heldNow=heldSummary(s),heldShown=heldNow.held;
+  const itemHtml=(heldShown?`<span title="${esc(heldShown)}">${itemIcon(heldShown).replace('class="pk-item"','class="pk-item held-img"')} ${esc(heldShown)}</span>`:'无')+(heldNow.mech?`<small style="display:block;opacity:.8">${esc(heldNow.mech)}</small>`:'');
   const hpLabel=hp.label,moves=(s.moves||[]).filter(Boolean);
   const moveMarkup=moves.length?moves.map(m=>{const id=moveIdOf(m),label=id?zhMove(id):'未收录招式（请更正配置）',pp=ppText(s,m);return `<div class="move"><span>${esc(label)}</span><small>${pp?`PP ${esc(pp)}`:'PP —'}</small></div>`;}).join(''):'<div class="move"><span>未记录招式</span><small>—</small></div>';
   const pendingMoveMarkup=Array.isArray(s.pendingMoves)&&s.pendingMoves.length?`<div class="pk-note" style="margin-top:8px"><b>待学习招式：${s.pendingMoves.map(x=>esc(x.name||zhMove(x.move)||x.move)).join('、')}</b><br>招式栏已满，选择要替换的旧招式。<button type="button" class="action primary" data-op="learn-pending" style="margin-top:6px">选择学习</button></div>`:'';
@@ -8359,7 +8480,78 @@ async function setBattleGear(index,value){
    const result=api.applyEquipment(m,pkm.player.bag,value,moveIdOf,speciesId(m.species||m.name));
    changed=!!result.changed;kind=result.choice?.kind||'';
   });
-  if(changed){renderPanel();toast(value?(kind==='mega'?'超级进化石已装备；进入对战后可发动超级进化。':'Ｚ纯晶已装备；进入对战后可发动同属性Ｚ招式。'):'战斗系统装备已卸下并放回背包。');}
+  if(changed){renderPanel();toast(value?(kind==='mega'?'超级进化石已带上；进入对战后可发动超级进化。':'Ｚ纯晶已带上；进入对战后可发动同属性Ｚ招式。'):'已取下并放回背包。');}
+ }catch(err){toast(err?.message||String(err),'warning');renderPanel();}
+}
+async function setHeldUnified(index,value){
+ if(PD.getElementById('pkm-kanto-modal')){toast('对战中不能更换携带道具。','warning');return;}
+ if(!value){toast('请先在下拉框里选择要携带的道具。');return;}
+ if(value.startsWith('g:')){await setBattleGear(index,value.slice(2));return;}
+ let name='';try{name=decodeURIComponent(value.slice(2));}catch(_){}
+ let done=null;
+ try{
+  await writePkm(pkm=>{
+   done=null;
+   const m=pkm.party?.slots?.[index];if(!hasMon(m))throw new Error('队伍位置已变化，请重新选择。');
+   pkm.player=pkm.player||{};pkm.player.bag=isObj(pkm.player.bag)?pkm.player.bag:{};
+   const bag=pkm.player.bag,id=heldItemId(name);
+   if(!id||!SUPPORTED_HELD_ITEM_IDS.has(id)||!(Number(bag[name])>0))throw new Error('这件道具已不在背包，或不能携带。');
+   const gearItem=m.battleGear&&(m.battleGear.kind==='mega'||m.battleGear.kind==='z')?String(m.battleGear.itemName||''):'';
+   if(!gearItem&&heldItemId(m.item)===id)throw new Error('它已经带着这件道具了。');
+   const old=String(m.item||'').trim();
+   if(old){const oid=heldItemId(old);giveBagItem(pkm,oid?(HELD_ITEM_ZH_BY_ID[oid]||old):old,1);}
+   if(m.battleGear&&(m.battleGear.kind==='mega'||m.battleGear.kind==='z')){if(gearItem)giveBagItem(pkm,gearItem,1);delete m.battleGear;}
+   const left=(Number(bag[name])||0)-1;if(left>0)bag[name]=left;else delete bag[name];
+   m.item=HELD_ITEM_ZH_BY_ID[id]||name;
+   done={to:m.item,from:old||gearItem,who:monName(m)};
+  });
+  if(done){renderPanel();toast(`${done.who}带上了${done.to}${done.from?`（原来的${done.from}已放回背包）`:''}。`);}
+ }catch(err){toast(err?.message||String(err),'warning');renderPanel();}
+}
+async function clearHeldUnified(index){
+ if(PD.getElementById('pkm-kanto-modal')){toast('对战中不能更换携带道具。','warning');return;}
+ let done=null;
+ try{
+  await writePkm(pkm=>{
+   done=null;
+   const m=pkm.party?.slots?.[index];if(!hasMon(m))throw new Error('队伍位置已变化，请重新选择。');
+   pkm.player=pkm.player||{};pkm.player.bag=isObj(pkm.player.bag)?pkm.player.bag:{};
+   const back=[];
+   if(m.battleGear&&(m.battleGear.kind==='mega'||m.battleGear.kind==='z')){if(m.battleGear.itemName)back.push(m.battleGear.itemName);delete m.battleGear;}
+   const old=String(m.item||'').trim();
+   if(old){const oid=heldItemId(old);back.push(oid?(HELD_ITEM_ZH_BY_ID[oid]||old):old);delete m.item;}
+   if(!back.length)throw new Error('它现在没有携带道具。');
+   for(const n of back)giveBagItem(pkm,n,1);
+   done={items:back,who:monName(m)};
+  });
+  if(done){renderPanel();toast(`${done.who}取下了${done.items.join('、')}，已放回背包。`);}
+ }catch(err){toast(err?.message||String(err),'warning');renderPanel();}
+}
+// value：''（不用）｜'dynamax'｜'gmax'｜'tera:Fire'
+async function setMechanicDevice(index,value){
+ if(PD.getElementById('pkm-kanto-modal')){toast('对战中不能更换战斗系统。','warning');return;}
+ let done=null;
+ try{
+  await writePkm(pkm=>{
+   done=null;
+   const m=pkm.party?.slots?.[index];if(!hasMon(m))throw new Error('队伍位置已变化，请重新选择。');
+   pkm.player=pkm.player||{};pkm.player.bag=isObj(pkm.player.bag)?pkm.player.bag:{};
+   const bag=pkm.player.bag,gear=m.battleGear,sid=speciesId(m.species||m.name);
+   if(!value){
+    if(!gear||gear.kind==='mega'||gear.kind==='z')throw new Error('它现在没有指定极巨化或太晶化。');
+    delete m.battleGear;done={text:`${monName(m)}不再使用极巨化 / 太晶化。`};return;
+   }
+   const tera=value.startsWith('tera:'),kind=tera?'tera':'dynamax';
+   if(!mechDeviceInBag(bag,kind))throw new Error(tera?'背包里没有太晶珠。':'背包里没有极巨腕带。');
+   let next;
+   if(tera){const type=value.slice(5);if(!TERA_TYPE_ZH.some(x=>x[0]===type))throw new Error('请选择太晶属性。');next={kind:'tera',teraType:type};}
+   else next=value==='gmax'&&hasGmaxForm(sid)?{kind:'dynamax',form:'gmax'}:{kind:'dynamax'};
+   let returned='';
+   if(gear&&(gear.kind==='mega'||gear.kind==='z')&&gear.itemName){giveBagItem(pkm,gear.itemName,1);returned=gear.itemName;}
+   m.battleGear=next;
+   done={text:`${monName(m)}：${tera?`太晶化（${teraTypeZh(next.teraType)}）`:next.form==='gmax'?'超极巨化':'极巨化'}已设定，进入对战后可发动。${returned?`${returned}已放回背包。`:''}`};
+  });
+  if(done){renderPanel();toast(done.text);}
  }catch(err){toast(err?.message||String(err),'warning');renderPanel();}
 }
 async function onPanelClick(e) {
@@ -8401,6 +8593,9 @@ async function onPanelClick(e) {
     }
     if(op==='tm-shop'){showMoveMachineShop();return;}
 
+    if(op==='held-set'){const sel=PD.querySelector('[data-held-select]');await setHeldUnified(i,sel?.value||'');return;}
+    if(op==='held-clear'){await clearHeldUnified(i);return;}
+    if(op==='mech-set'){const sel=PD.querySelector('[data-mech-select]');await setMechanicDevice(i,sel?.value||'');return;}
     if(op==='gear-equip'){const sel=PD.querySelector('[data-gear-select]');await setBattleGear(i,sel?.value||'');return;}
     if(op==='gear-remove'){await setBattleGear(i,'');return;}
     if (op === 'close') { closePanel(); return; }
@@ -8637,6 +8832,17 @@ async function readNpcTierSources(){
  }
  if(Array.isArray(embedded)&&embedded.length)sources.push({source:'embedded-worldbook',entries:embedded});
  return {sources,warnings};
+}
+/* worldbook-roster-v2-stage：当前主线进度（EP 号）。沙盒模式、进度读不到时返回 null，
+ * 由 roster-authority 改用对战块自己的 event / id，再不行就按剧情写的等级判断。 */
+function rosterStage(){
+ try{
+  if(sandboxActive())return null;
+  const pos=storyPos();if(!pos)return null;
+  const list=events()?.list||[];
+  for(let i=Math.min(pos.finished?list.length-1:pos.cur,list.length-1);i>=0;i--){const m=String(list[i]?.id||'').match(/^EP0*(\d{1,3})$/);if(m)return {ep:Number(m[1])};}
+ }catch(e){LOG('阵容阶段读取失败',e);}
+ return null;
 }
 async function snapshotNpcTier(cfg,read=null){
  if(String(cfg?.type||'').toLowerCase()==='wild')return null;
@@ -9136,9 +9342,10 @@ async function launchBattle(m) {
   if(String(m.cfg?.type||'').toLowerCase()!=='wild'&&!companionOf(m.cfg,K.NPC_ROSTERS,'')){
    try{
     bookRead=await readNpcTierSources();
-    const fixed=applyRosterAuthority(m.cfg,{sources:bookRead.sources,resolveSpecies:speciesId,resolveMove:moveIdOf});
+    const fixed=applyRosterAuthority(m.cfg,{sources:bookRead.sources,resolveSpecies:speciesId,resolveMove:moveIdOf,stage:rosterStage(),familyOf:evoFamilyRoot});
     m.rosterReport=fixed.report;
     if(fixed.report.applied){m.cfg=fixed.cfg;rosterNote=rosterReportText(fixed.report);LOG(rosterReportText(fixed.report,{detail:true}));}
+    else if(fixed.report.reason==='stage')LOG(rosterReportText(fixed.report,{detail:true}));
    }catch(e){LOG('世界书阵容校正失败（按对战块原样开战）',e);}
   }
   if(String(m.cfg?.type||'').toLowerCase()==='wild'&&Array.isArray(m.cfg?.team)){
@@ -9398,7 +9605,7 @@ function applyLevelEvolutions(pkm,mon,fromLevel,toLevel,eventId,reservedSlots=0)
       const target=chosen.toName||Object.keys(SPECIES).find(n=>SPECIES[n]?.id===chosen.to)||chosen.to;
       const sourceName=mon.species||mon.name||id,oldMax=Number(mon.maxHp)>0?Number(mon.maxHp):(monStats(mon)?.hp||1),oldHp=mon.hp;
       mon.species=target;mon.name=target;
-      mon.ability=selectSpeciesAbility(target,mon.ability,stableAbilityRandom(mon,target));
+      mon.ability=selectSpeciesAbility(target,mon.ability,stableAbilityRandom(mon,target),sourceName);
       const newMax=monStats(mon)?.hp||oldMax;mon.maxHp=newMax;
       if(oldHp==null)mon.hp=null;else if(Number(oldHp)<=0||mon.status==='濒死')mon.hp=0;else mon.hp=Math.max(1,Math.min(newMax,Number(oldHp)+Math.max(0,newMax-oldMax)));
       if(!Array.isArray(pkm.dex.caught))pkm.dex.caught=[];if(!pkm.dex.caught.includes(target))pkm.dex.caught.push(target);addSeen(pkm,target,eventId||'自由');
@@ -9563,7 +9770,19 @@ async function finishWildBatch(){
 }
 const GYM_BADGE_HINTS=[['琉璃徽章',['琉璃徽章','榴柑','琉丽']],['灰色徽章',['灰色徽章','岩石徽章','深灰','小刚','武志']],['蓝色徽章',['蓝色徽章','华蓝','小霞']],['橙色徽章',['橙色徽章','橘色徽章','枯叶','马志士']],['彩虹徽章',['彩虹徽章','玉虹','莉佳']],['粉红徽章',['粉红徽章','粉色徽章','浅红','阿桔']],['金色徽章',['金色徽章','金黄','娜姿']],['深红徽章',['深红徽章','红莲','夏伯']],['绿色徽章',['绿色徽章','常磐','坂木']]];
 GYM_BADGE_HINTS.push(...[["飞翼徽章",["飞翼徽章","桔梗道馆","桔梗市","阿速","飞行徽章"]],["昆虫徽章",["昆虫徽章","桧皮道馆","桧皮镇","阿笔","虫系徽章"]],["常规徽章",["常规徽章","标准徽章","满金道馆","满金市","小茜","平原徽章"]],["幻影徽章",["幻影徽章","缘朱道馆","缘朱市","松叶","幽灵徽章"]],["打击徽章",["打击徽章","湛蓝道馆","湛蓝市","阿四","格斗徽章"]],["钢铁徽章",["钢铁徽章","浅葱道馆","浅葱市","阿蜜","钢系徽章"]],["冰雪徽章",["冰雪徽章","冰冻徽章","卡吉道馆","卡吉镇","柳伯","冰之徽章"]],["升龙徽章",["升龙徽章","烟墨道馆","烟墨市","小椿","龙之徽章"]]]);
-function badgeForGymConfig(cfg){if(isLiuganGym(cfg))return '琉璃徽章';const stake=String(cfg?.stakes||'');for(const [badge,hints] of GYM_BADGE_HINTS)if(stake.includes(badge)||hints.some(h=>stake.includes(h)))return badge;const text=[cfg?.title,cfg?.opponent,cfg?.id].map(x=>String(x||'')).join(' ');for(const [badge,hints] of GYM_BADGE_HINTS)if(text.includes(badge)||hints.some(h=>text.includes(h)))return badge;return null;}
+GYM_BADGE_HINTS.push(['樱花徽章',['樱花徽章','珊瑚眼徽章','夏干道馆','夏干岛','敦美']],['白浪徽章',['白浪徽章','海红宝石徽章','奈普鲁','小丹']],['轮宝徽章',['轮宝徽章','钉贝徽章','柚子道馆','柚子岛','阿义']],
+ ['丰缘岩石徽章',['丰缘岩石徽章','卡那兹','杜娟']],['拳击徽章',['拳击徽章','武斗道馆','武斗镇','藤树']],['电力徽章',['电力徽章','紫堇','铁旋']],['烈焰徽章',['烈焰徽章','釜炎','亚莎']],['天秤徽章',['天秤徽章','橙华道馆','橙华市','馆主千里','馆主 千里']],['白羽徽章',['白羽徽章','茵郁','娜琪']],['心灵徽章',['心灵徽章','绿岭','小枫','小南']],['雨滴徽章',['雨滴徽章','琉璃道馆','琉璃市','亚当']]);
+/* badge-hints-v1：“岩石徽章”是关都灰色徽章的别名，也是丰缘第一枚的正式名。对战块里出现卡那兹 / 杜娟 / 丰缘，
+ * 或事件号已经到了丰缘篇（EP276 起），就认成丰缘岩石徽章。 */
+function isHoennStoneGym(cfg){
+ const text=[cfg?.stakes,cfg?.title,cfg?.opponent,cfg?.id].map(x=>String(x||'')).join(' ');
+ if(/丰缘岩石|卡那兹|杜娟/.test(text))return true;
+ if(!/岩石徽章/.test(text)||/灰色徽章|深灰|小刚|武志/.test(text))return false;
+ if(/丰缘/.test(text))return true;
+ const ev=[cfg?.event,cfg?.id].map(x=>String(x||'')).join(' ').match(/EP0*(\d{1,3})(?!\d)/i);
+ return !!ev&&Number(ev[1])>=276;
+}
+function badgeForGymConfig(cfg){if(isLiuganGym(cfg))return '琉璃徽章';if(isHoennStoneGym(cfg))return '丰缘岩石徽章';const stake=String(cfg?.stakes||'');for(const [badge,hints] of GYM_BADGE_HINTS)if(stake.includes(badge)||hints.some(h=>stake.includes(h)))return badge;const text=[cfg?.title,cfg?.opponent,cfg?.id].map(x=>String(x||'')).join(' ');for(const [badge,hints] of GYM_BADGE_HINTS)if(text.includes(badge)||hints.some(h=>text.includes(h)))return badge;return null;}
 // v1.3.71 对战奖金：只有 {{user}} 赢下对战时对手付钱（{{user}} 的特权），输了不用付；NPC 之间的对战不涉及。
 // 训练家 / 劲敌 / 联盟大会 = 对手队伍最高等级 × 20，每次赢都付；道馆 = 馆主队伍最高等级 × 50，只在首次赢得该馆徽章时付。
 // 野生、火箭队、强敌不付钱。等级取实际开战的对手阵容（含按原作补进的成员），缺失时回退到对战块 team。
@@ -9594,7 +9813,7 @@ function battlePrizeSkipReason(type,outcome){
   if(outcome!=='victory')return outcome==='defeat'?'输了不用付钱':'没有分出胜负';
   return type==='gym'?'这个道馆的奖金已在首次赢得徽章时领取过':'';
 }
-function grantGymBadgeReward(pkm,cfg,type,outcome){if(type!=='gym'||outcome!=='victory')return null;const badge=badgeForGymConfig(cfg);if(!badge||!Array.isArray(pkm?.player?.badges)||pkm.player.badges.some(b=>canonicalJohtoBadge(b)===badge))return null;pkm.player.badges.push(badge);pkm.player.reputation=Math.max(0,Number(pkm.player.reputation)||0)+1000;return badge;}
+function grantGymBadgeReward(pkm,cfg,type,outcome){if(type!=='gym'||outcome!=='victory')return null;const badge=badgeForGymConfig(cfg);if(!badge||!Array.isArray(pkm?.player?.badges)||pkm.player.badges.some(b=>canonicalOrangeBadge(canonicalJohtoBadge(b))===badge))return null;pkm.player.badges.push(badge);pkm.player.reputation=Math.max(0,Number(pkm.player.reputation)||0)+1000;return badge;}
 const FRIENDSHIP_HONOR_REWARDS={leagueChampion:{label:'联盟冠军',value:5},regionalChampion:{label:'地区冠军',value:10}};
 function battleFriendshipParticipants(pkm,payload){const seen=new Set(),rows=[];for(const p of payload?.playerTeam||[]){const i=Number(p.hostSlot);if(p.participated===false||!Number.isInteger(i)||i<0||seen.has(i))continue;const mon=pkm.party.slots[i];if(!hasMon(mon))continue;seen.add(i);rows.push({uid:mon.uid==null?'':String(mon.uid),slot:i,species:speciesId(mon.species||mon.name)});}return rows;}
 function rememberFriendshipBattleParticipants(pkm,payload){const rows=battleFriendshipParticipants(pkm,payload);if(!rows.length)return false;if(!isObj(pkm.integration))pkm.integration={};pkm.integration.friendshipBattleParticipants=rows;return true;}
@@ -10454,7 +10673,7 @@ function applyDirectEvolution(pkm,mon,evolution){
  const edge=evolution?.edge;if(!edge)return null;
  const from=mon.species||mon.name||speciesId(mon.species),oldMax=Number(mon.maxHp)>0?Number(mon.maxHp):(monStats(mon)?.hp||1),oldHp=mon.hp;
  const target=zhSpecies(edge.to)||edge.to;mon.species=target;mon.name=target;
- mon.ability=selectSpeciesAbility(target,mon.ability,stableAbilityRandom(mon,target));
+ mon.ability=selectSpeciesAbility(target,mon.ability,stableAbilityRandom(mon,target),from);
  const newMax=monStats(mon)?.hp||oldMax;mon.maxHp=newMax;
  if(oldHp==null)mon.hp=null;else if(Number(oldHp)<=0||mon.status==='濒死')mon.hp=0;else mon.hp=Math.max(1,Math.min(newMax,Number(oldHp)+Math.max(0,newMax-oldMax)));
  pkm.dex=isObj(pkm.dex)?pkm.dex:{};if(!Array.isArray(pkm.dex.caught))pkm.dex.caught=[];if(!pkm.dex.caught.includes(target))pkm.dex.caught.push(target);addSeen(pkm,target,'自由');
@@ -10835,7 +11054,7 @@ async function start() {
     if (raw && [...(raw.party?.slots || []), ...(raw.party?.box || [])].some(m => hasMon(m) && (persistentFormTarget(m) || JSON.stringify(m.ability ?? null) !== JSON.stringify(singleAbility(m))))) writePkm(() => {}).catch(e => LOG('旧存档特性规范化失败', e));
   });
   LOG('修复版已加载：徽章显示兼容、跟随宝可梦漫游与生态叫声、队伍栏与精灵球位置持久、覆盖层全屏');
-  P.PKMKanto = { __owner: instance, rentalVersion:RENTAL_BUILD, masterTierVersion:'pokemon-master-v1', masterOracleVersion:'master-oracle-v3', masterReadVersion:'master-levelk-v1', rosterAuthorityVersion:ROSTER_AUTHORITY_BUILD, commandVersion:COMMAND_BUILD,replacementVersion:'public-reserves-v71',officialNamesVersion:OFFICIAL_NAMES.version, opponentTrainingVersion:'tier-pokemon-ev-v71', featureVersion:FEATURE_BUILD, localEcologyVersion:LOCAL_ECOLOGY_VERSION, storyVersion:STORY_BUILD, aiVersion:AI_BUILD, tierWiringVersion:TIER_WIRING_BUILD, mobileScrollVersion:MOBILE_SCROLL_PATCH, flinchPatchVersion:FLINCH_PATCH, rulesPatchVersion:'20261118-hit-lifecycle-v1', battleRulesVersion:BATTLE_RULES_PATCH, showdownCommit:SHOWDOWN_COMMIT, worldbookStoryPolicy:'date-key-autostart-v1', johtoMapVersion: '20261113-johto-map-1', version: VERSION, fixVersion: REPAIR_BUILD, bondVersion:PKMBondSync.version, base: BASE, mountDex, installBagDrag, healAtCenter, recordMapPoint, canHealAtCenter, mapPointText, speciesSprite:(id)=>localSprite(PERSISTENT_SPECIES[id]?.front||'')||null, openBattle: spec => openBattle(spec), openPanel, togglePanel, closePanel, read: readPkm, regionalBuild: "20261118-status-restore-v8.1", inventoryPatchVersion:INVENTORY_PATCH_VERSION, battleStartPolicyVersion:BATTLE_START_POLICY_VERSION, useRegionalDex: name => writePkm(pkm=>applyRegionalDexSwitch(pkm,name)), purchaseItems, shopAccess, mapShopVersion:'map-shop-presence-v1', refresh: refreshAll };
+  P.PKMKanto = { __owner: instance, rentalVersion:RENTAL_BUILD, masterTierVersion:'pokemon-master-v1', masterOracleVersion:'master-oracle-v3', masterReadVersion:'master-levelk-v1', rosterAuthorityVersion:ROSTER_AUTHORITY_BUILD, heldUnifyVersion:HELD_UNIFY_BUILD, evoAbilityVersion:EVO_ABILITY_BUILD, commandVersion:COMMAND_BUILD,replacementVersion:'public-reserves-v71',officialNamesVersion:OFFICIAL_NAMES.version, opponentTrainingVersion:'tier-pokemon-ev-v71', featureVersion:FEATURE_BUILD, localEcologyVersion:LOCAL_ECOLOGY_VERSION, storyVersion:STORY_BUILD, aiVersion:AI_BUILD, tierWiringVersion:TIER_WIRING_BUILD, mobileScrollVersion:MOBILE_SCROLL_PATCH, flinchPatchVersion:FLINCH_PATCH, rulesPatchVersion:'20261118-hit-lifecycle-v1', battleRulesVersion:BATTLE_RULES_PATCH, showdownCommit:SHOWDOWN_COMMIT, worldbookStoryPolicy:'date-key-autostart-v1', johtoMapVersion: '20261113-johto-map-1', version: VERSION, fixVersion: REPAIR_BUILD, bondVersion:PKMBondSync.version, base: BASE, mountDex, installBagDrag, healAtCenter, recordMapPoint, canHealAtCenter, mapPointText, speciesSprite:(id)=>localSprite(PERSISTENT_SPECIES[id]?.front||'')||null, openBattle: spec => openBattle(spec), openPanel, togglePanel, closePanel, read: readPkm, regionalBuild: "20261118-status-restore-v8.1", inventoryPatchVersion:INVENTORY_PATCH_VERSION, battleStartPolicyVersion:BATTLE_START_POLICY_VERSION, useRegionalDex: name => writePkm(pkm=>applyRegionalDexSwitch(pkm,name)), purchaseItems, shopAccess, mapShopVersion:'map-shop-presence-v1', refresh: refreshAll };
   listen(P, 'message', onHostMessage);
   const chatEl = PD.getElementById('chat');
   if (chatEl) { const mo = new P.MutationObserver(() => { clearTimeout(mo._t); mo._t = setTimeout(scanSetup, 60); }); mo.observe(chatEl, { childList: true, subtree: true }); cleanups.push(() => mo.disconnect()); }
