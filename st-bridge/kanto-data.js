@@ -1,6 +1,8 @@
 // 宝可梦·关都之旅 · 外置桥接数据（v1.3.2 起；v1.3.8 加赛制表；v1.3.9 加伙伴阵容表）
 // 地图坐标、附近野生遭遇表、初始伙伴、道具图标映射。全部为同人整理数据。
 
+import {REGION_STARTERS} from './opening-regions.mjs?v=opening-region-v1';
+
 export const VERSION = '1.3.66-comprehensive-v6';
 
 /* ---------- 关都地图（示意，坐标为 0~100 的画布比例） ---------- */
@@ -72,8 +74,10 @@ export const STARTERS = {
   尼多兰: { ability: '毒刺', moves: ['叫声', '撞击', null, null], gender: 'F', desc: '毒 · 胆子小，但毒针很厉害。' },
   伊布: { ability: '逃跑', moves: ['撞击', '摇尾巴', null, null], gender: 'M', desc: '一般 · 拥有多种进化可能的稀有宝可梦。' },
 };
+Object.assign(STARTERS, REGION_STARTERS); // opening-region-v1：城都、丰缘的御三家与沙盒伙伴
+// 关都的名单（旧代码仍按模式读取）；各地区的名单见 opening-regions.mjs 的 starterList()
 export const MODE_STARTERS = {
-  同行模式: ['妙蛙种子', '小火龙'], // 原剧情中小茂已先领走唯一的杰尼龟
+  同行模式: ['妙蛙种子', '小火龙', '杰尼龟'], // opening-region-v1：杰尼龟也可以选（研究所不止一只，小茂领走的是另一只）
   小智模式: ['皮卡丘'],
   沙盒模式: ['小拉达', '波波', '尼多兰', '伊布'],
 };
