@@ -1,7 +1,7 @@
 // 宝可梦·关都之旅 · 外置桥接数据（v1.3.2 起；v1.3.8 加赛制表；v1.3.9 加伙伴阵容表）
 // 地图坐标、附近野生遭遇表、初始伙伴、道具图标映射。全部为同人整理数据。
 
-import {REGION_STARTERS} from './opening-regions.mjs?v=opening-region-v1';
+import {REGION_STARTERS} from './opening-regions.mjs?v=opening-fix-v2';
 
 export const VERSION = '1.3.66-comprehensive-v6';
 
