@@ -582,7 +582,7 @@ let cryManifestKnown = false, cryManifestCount = null;
 function loadCryManifest() {
   cryTakes = {}; cryManifestKnown = false; cryManifestCount = null;
   const base = CRY_BASE;
-  fetch(base + 'manifest.json?v=' + encodeURIComponent(VERSION + '-johto-20261106')).then(r => (r.ok ? r.json() : null)).then(j => {
+  fetch(base + 'manifest.json?v=' + encodeURIComponent(VERSION + '-cries-41e6a9a88fb00451')).then(r => (r.ok ? r.json() : null)).then(j => {
     if (base !== CRY_BASE || !j || typeof j !== 'object') return;
     if (j.takes && typeof j.takes === 'object') cryTakes = j.takes;
     const count = j.count == null ? NaN : Number(j.count);
@@ -620,7 +620,7 @@ function probeCry(id) {
   cryProbe.set(id, pr);
   return pr;
 }
-function cryCacheBust(url) { return `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(VERSION + '-johto-20261106')}`; }
+function cryCacheBust(url) { return `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(VERSION + '-cries-41e6a9a88fb00451')}`; }
 function cryUrl(id) {
   const n = Math.max(1, Math.min(32, Math.floor(Number(cryTakes[id])) || 1));
   let k = 1 + Math.floor(Math.random() * n);
