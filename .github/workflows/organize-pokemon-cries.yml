@@ -1,0 +1,147 @@
+name: 整理宝可梦录音并重建清单
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply_changes:
+        description: '正式整理并提交到 main（不勾选只检查）'
+        type: boolean
+        default: false
+      deploy:
+        description: '正式整理后触发现有图片与网站部署工作流'
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - '*.[mM][pP]3'
+      - 'st-bridge/audio/cries/*.[mM][pP]3'
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: organize-pokemon-cries-main
+  cancel-in-progress: false
+
+jobs:
+  organize:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 核对文件、录音编号及播放代码
+        id: audio
+        env:
+          APPLY: ${{ github.event_name == 'push' || inputs.apply_changes }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          from collections import defaultdict
+          from pathlib import Path
+
+          root = Path('.')
+          audio = Path('st-bridge/audio/cries')
+          manifest = audio / 'manifest.json'
+          bridge = Path('st-bridge/bridge.js')
+          apply = os.environ['APPLY'] == 'true'
+          for path in [*audio.parents, audio, manifest, bridge]:
+              if path.is_symlink():
+                  raise SystemExit('不支持符号链接：' + repr(str(path)))
+          original = json.loads(manifest.read_bytes())
+          if not isinstance(original.get('takes'), dict):
+              raise SystemExit('原清单格式异常，请先检查 manifest.json。')
+
+          files = {}
+          versions = defaultdict(set)
+          duplicates = defaultdict(list)
+          errors = []
+          for folder in [audio, root]:
+              for path in sorted(folder.iterdir()):
+                  if path.suffix.lower() != '.mp3':
+                      continue
+                  match = re.fullmatch(r'([a-z0-9]+(?:-[a-z0-9]+)*)(?:_([2-9]|[12][0-9]|3[0-2]))?\.mp3', path.name)
+                  if not match or path.is_symlink() or not path.is_file() or not path.stat().st_size:
+                      errors.append('命名或文件异常：' + ascii(str(path)))
+                      continue
+                  if path.name in files:
+                      errors.append('两处同名，请人工确认，禁止覆盖：' + path.name)
+                      continue
+                  with path.open('rb') as stream:
+                      digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+                  files[path.name] = path
+                  duplicates[digest].append(path.name)
+                  versions[match[1]].add(int(match[2] or 1))
+
+          for species, numbers in versions.items():
+              missing = set(range(1, max(numbers) + 1)) - numbers
+              if missing:
+                  errors.append(f'{species} 缺少编号 {sorted(missing)}，首条必须为 {species}.mp3')
+          if not files:
+              errors.append('未找到任何录音。')
+          if errors:
+              raise SystemExit('检查失败，不提交任何修改：\n' + '\n'.join(errors))
+
+          takes = {key: len(versions[key]) for key in sorted(versions)}
+          updated = {**original, 'count': len(takes), 'takes': takes}
+          inventory = sorted((name, digest) for digest, names in duplicates.items() for name in names)
+          version = hashlib.sha256(json.dumps(inventory).encode()).hexdigest()[:16]
+          source = bridge.read_bytes()
+          marker = rb"encodeURIComponent\(VERSION \+ '-(?:johto-20261106|cries-[a-f0-9]{16})'\)"
+          matches = [line for line in source.splitlines() if re.search(marker, line)]
+          if len(matches) != 2 or b'manifest.json?v=' not in matches[0] or b'function cryCacheBust(' not in matches[1]:
+              raise SystemExit('播放代码已变化，请核对清单和录音缓存标记；没有修改文件。')
+          new_source = re.sub(marker, f"encodeURIComponent(VERSION + '-cries-{version}')".encode(), source)
+          moves = [path for path in files.values() if path.parent == root]
+          groups = [names for names in duplicates.values() if len(names) > 1]
+          changed = bool(moves or original != updated or new_source != source)
+          report = [
+              '## ' + ('正式整理' if apply else '只读预检'),
+              f'- 根目录待迁移：{len(moves)} 个；原录音目录：{len(files)-len(moves)} 个',
+              f'- 合并后：{len(takes)} 种，{sum(takes.values())} 个录音；缓存标记 `{version}`',
+              f'- 需要修改：{"是" if changed else "否"}',
+              f'- 同内容不同名：{len(groups)} 组，全部保留',
+              *['  - ' + ', '.join(names) for names in groups[:100]],
+          ]
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write('\n'.join(report) + '\n')
+          print('\n'.join(report))
+          if apply and changed:
+              for path in moves:
+                  path.rename(audio / path.name)
+              if original != updated:
+                  manifest.write_text(json.dumps(updated, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
+              if new_source != source:
+                  bridge.write_bytes(new_source)
+              if {path.name for path in audio.glob('*.mp3')} != set(files) or json.loads(manifest.read_bytes()) != updated:
+                  raise SystemExit('整理后复核不通过，停止提交。')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print('changed=' + str(apply and changed).lower(), file=output)
+          PY
+
+      - name: 提交录音、清单和缓存标记
+        if: steps.audio.outputs.changed == 'true'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898283+github-actions[bot]@users.noreply.github.com'
+          git add -u -- .
+          git add -f -- st-bridge/audio/cries/*.mp3
+          git commit -m '整理宝可梦叫声并同步录音清单和缓存版本'
+          git push origin HEAD:main
+          echo "已提交：$(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 触发现有网站部署
+        if: github.event_name == 'push' || (inputs.apply_changes && inputs.deploy)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run pokemon-local-images.yml --ref main
+          echo '已请求部署，请另行查看「下载宝可梦图片并部署网站」的运行结果。' >> "$GITHUB_STEP_SUMMARY"
