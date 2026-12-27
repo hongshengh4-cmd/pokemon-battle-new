@@ -1,4 +1,3 @@
-
 (function () {
   var VER = 'prose-r37-visible-v6';
   var DEF = 'https://hongshengh4-cmd.github.io/pokemon-battle-new/';
@@ -25,7 +24,7 @@
   }
   function fail(msg) {
     if (shown) return; shown = true;
-    plain('正文美化模块没有加载成功（' + msg + '），先按纯文字显示。检查仓库里是否有 st-bridge/card/reader.js。');
+    plain('正文美化模块没有加载成功（' + msg + '），先按纯文字显示。请检查网络连接后刷新页面。');
   }
   plain('');
   window.__pkxFail = fail;
@@ -261,7 +260,7 @@
     }
     pieces.push(text.slice(pos));
     var tag=document.createElement('script');
-    var script=pieces.join('');
+    var script=pieces.join('').replace('window.addEventListener("pagehide",o,{once:!0}),window.addEventListener("unload",o,{once:!0})','window.addEventListener("pagehide",o,{once:!0})');
     tag.textContent=fallbackMode?script.split('"pkx-theme"').join('"pkx-theme-kanto-r9a6-fallback"'):script;
 
 
